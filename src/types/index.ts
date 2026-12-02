@@ -1,0 +1,115 @@
+export type PlanTier = 'free' | 'asas' | 'pro' | 'bisnes';
+
+export type SubscriptionStatus = 'active' | 'grace' | 'expired';
+
+export interface PlanDefinition {
+  id: PlanTier;
+  name: string;
+  priceRm: number;
+  scanQuota: number;
+  badge?: string;
+  description: string;
+  features: string[];
+}
+
+export interface StoreProfile {
+  id: string;
+  storeName: string;
+  ownerName: string;
+  phone: string;
+  email: string;
+  address: string;
+  planTier: PlanTier;
+  subscriptionStartedAt: string;
+  subscriptionEndsAt: string;
+  graceEndsAt: string;
+  scanQuotaLimit: number;
+  scansUsed: number;
+  quotaResetAt: string;
+  demoCleared: boolean;
+}
+
+export interface ScannedLineItem {
+  id: string;
+  productName: string;
+  category: string;
+  cartonQty: number;
+  unitsPerCarton: number;
+  totalUnits: number;
+  unitLabel: string;
+  cartonCost: number;
+  unitCost: number;
+  sellingPrice: number;
+  expiryDate: string; // YYYY-MM-DD or ''
+}
+
+export interface ReceiptRecord {
+  id: string;
+  supplierName: string;
+  receiptNo: string;
+  receiptDate: string;
+  totalAmount: number;
+  imageHash: string;
+  receiptFingerprint: string;
+  itemsCount: number;
+  createdAt: string;
+  isDemo?: boolean;
+}
+
+export interface InventoryItem {
+  id: string;
+  receiptId?: string;
+  productName: string;
+  category: string;
+  supplierName: string;
+  cartonQty: number;
+  unitsPerCarton: number;
+  totalUnits: number;
+  unitLabel: string;
+  cartonCost: number;
+  unitCost: number;
+  sellingPrice: number;
+  expiryDate: string; // YYYY-MM-DD or ''
+  lowStockThreshold: number;
+  updatedAt: string;
+  isDemo?: boolean;
+}
+
+export interface Buku555Payment {
+  id: string;
+  amount: number;
+  paymentMethod: string;
+  note: string;
+  paidAt: string;
+}
+
+export interface Buku555Entry {
+  id: string;
+  customerName: string;
+  customerPhone: string;
+  notes: string;
+  totalAmount: number;
+  paidAmount: number;
+  status: 'unpaid' | 'partial' | 'paid';
+  dueDate: string;
+  lastRemindedAt?: string;
+  createdAt: string;
+  payments: Buku555Payment[];
+  isDemo?: boolean;
+}
+
+export interface GatekeeperScanResponse {
+  approved: boolean;
+  status: 'approved' | 'rejected_non_receipt' | 'rejected_blurry' | 'rejected_duplicate' | 'quota_exceeded' | 'subscription_expired';
+  reason: string;
+  quotaDeducted: boolean;
+  imageHash?: string;
+  receiptFingerprint?: string;
+  receipt?: {
+    supplierName: string;
+    receiptNo: string;
+    receiptDate: string;
+    totalAmount: number;
+    items: ScannedLineItem[];
+  };
+}

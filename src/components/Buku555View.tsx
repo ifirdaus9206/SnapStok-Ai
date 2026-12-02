@@ -1,0 +1,461 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  MessageCircle,
+  Plus,
+  Search,
+  Trash2,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { useStore } from '@/lib/store-context';
+import { buildWhatsAppReminderUrl, formatDateMY, formatRM } from '@/lib/utils';
+import { Buku555Entry } from '@/types';
+
+export function Buku555View() {
+  const {
+    store,
+    buku555,
+    addBuku555Entry,
+    recordBuku555Payment,
+    markBuku555Reminded,
+    deleteBuku555Entry,
+  } = useStore();
+
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'unpaid' | 'paid'>('all');
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [payingEntry, setPayingEntry] = useState<Buku555Entry | null>(null);
+
+  // Add form state
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [notes, setNotes] = useState('');
+  const [totalAmount, setTotalAmount] = useState('');
+  const [dueDate, setDueDate] = useState('');
+
+  // Payment modal state
+  const [payAmount, setPayAmount] = useState('');
+  const [payMethod, setPayMethod] = useState('Tunai');
+  const [payNote, setPayNote] = useState('');
+
+  const summary = useMemo(() => {
+    const totalOwed = buku555.reduce(
+      (sum, e) => sum + Math.max(0, e.totalAmount - e.paidAmount),
+      0
+    );
+    const totalCollected = buku555.reduce((sum, e) => sum + e.paidAmount, 0);
+    return { totalOwed, totalCollected };
+  }, [buku555]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return buku555.filter((entry) => {
+      const matchesQ =
+        !q ||
+        entry.customerName.toLowerCase().includes(q) ||
+        entry.customerPhone.includes(q) ||
+        entry.notes.toLowerCase().includes(q);
+      if (!matchesQ) return false;
+      if (statusFilter === 'unpaid') return entry.status !== 'paid';
+      if (statusFilter === 'paid') return entry.status === 'paid';
+      return true;
+    });
+  }, [buku555, search, statusFilter]);
+
+  const handleAddSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    addBuku555Entry({
+      customerName,
+      customerPhone,
+      notes,
+      totalAmount: Number(totalAmount) || 0,
+      dueDate,
+    });
+    setCustomerName('');
+    setCustomerPhone('');
+    setNotes('');
+    setTotalAmount('');
+    setDueDate('');
+    setShowAddModal(false);
+  };
+
+  const handlePaymentSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payingEntry) return;
+    const amt = Number(payAmount);
+    if (amt <= 0) return;
+    recordBuku555Payment(payingEntry.id, amt, payMethod, payNote);
+    setPayingEntry(null);
+    setPayAmount('');
+    setPayNote('');
+  };
+
+  const handleWhatsAppRemind = (entry: Buku555Entry) => {
+    const balance = Math.max(0, entry.totalAmount - entry.paidAmount);
+    const url = buildWhatsAppReminderUrl({
+      phone: entry.customerPhone,
+      customerName: entry.customerName,
+      storeName: store?.storeName || 'Kedai Runcit',
+      balance,
+      notes: entry.notes,
+    });
+    markBuku555Reminded(entry.id);
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-extrabold text-slate-900">
+            Digital Buku 555 &amp; WhatsApp 1-Klik
+          </h1>
+          <p className="text-sm text-slate-500">
+            Catat hutang pelanggan dengan kemas dan hantar peringatan mesra melalui WhatsApp.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowAddModal(true)}
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition shrink-0"
+        >
+          <Plus className="w-4 h-4" />
+          <span>Catat Hutang Baru</span>
+        </button>
+      </div>
+
+      {/* Summary Banner */}
+      <div className="grid grid-cols-2 gap-4">
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm">
+          <p className="text-xs font-semibold text-slate-500">Jumlah Belum Dikutip</p>
+          <p className="text-2xl font-extrabold text-red-600 mt-1">
+            {formatRM(summary.totalOwed)}
+          </p>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm">
+          <p className="text-xs font-semibold text-slate-500">Jumlah Sudah Dikutip</p>
+          <p className="text-2xl font-extrabold text-emerald-700 mt-1">
+            {formatRM(summary.totalCollected)}
+          </p>
+        </div>
+      </div>
+
+      {/* Search + Filter */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm space-y-3">
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari nama pelanggan, no. telefon atau catatan..."
+            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+        </div>
+        <div className="flex gap-2 text-xs font-bold">
+          {(
+            [
+              { id: 'all', label: 'Semua' },
+              { id: 'unpaid', label: 'Belum Lunas' },
+              { id: 'paid', label: 'Sudah Lunas' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStatusFilter(tab.id)}
+              className={`px-3.5 py-1.5 rounded-full transition ${
+                statusFilter === tab.id
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Ledger List */}
+      {filtered.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center text-slate-500 text-sm">
+          Tiada rekod Buku 555 ditemui.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {filtered.map((entry) => {
+            const balance = Math.max(0, entry.totalAmount - entry.paidAmount);
+            const isPaid = entry.status === 'paid';
+
+            return (
+              <div
+                key={entry.id}
+                className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm space-y-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="font-bold text-slate-900">{entry.customerName}</h3>
+                      <span
+                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                          isPaid
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : entry.status === 'partial'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-red-100 text-red-700'
+                        }`}
+                      >
+                        {isPaid ? 'Lunas' : entry.status === 'partial' ? 'Bayar Separa' : 'Belum Bayar'}
+                      </span>
+                      {entry.isDemo && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                          DEMO
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {entry.customerPhone}
+                      {entry.dueDate ? ` • Janji bayar: ${formatDateMY(entry.dueDate)}` : ''}
+                    </p>
+                    {entry.notes && (
+                      <p className="text-xs text-slate-600 mt-1.5 bg-slate-50 px-2.5 py-1.5 rounded-lg inline-block">
+                        {entry.notes}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <p className="text-xs text-slate-500">Baki</p>
+                    <p
+                      className={`text-lg font-extrabold ${
+                        isPaid ? 'text-emerald-600' : 'text-red-600'
+                      }`}
+                    >
+                      {formatRM(balance)}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      Jumlah {formatRM(entry.totalAmount)}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Action Buttons */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  <div className="flex flex-wrap gap-2">
+                    {!isPaid && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleWhatsAppRemind(entry)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold shadow-xs transition"
+                        >
+                          <MessageCircle className="w-4 h-4" />
+                          <span>WhatsApp 1-Klik</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPayingEntry(entry);
+                            setPayAmount(balance.toFixed(2));
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition"
+                        >
+                          <Wallet className="w-3.5 h-3.5" />
+                          <span>Terima Bayaran</span>
+                        </button>
+                      </>
+                    )}
+                    {isPaid && (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Hutang telah selesai dibayar</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => deleteBuku555Entry(entry.id)}
+                    className="p-2 text-slate-400 hover:text-red-600 rounded-lg"
+                    title="Padam rekod"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Add Hutang Modal */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-lg font-extrabold text-slate-900">Catat Buku 555 Baru</h2>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleAddSubmit} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Nama Pelanggan
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="Contoh: Pak Abu Taman Melati"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  No. WhatsApp Pelanggan
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="0123456789"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Jumlah Hutang (RM)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.10"
+                    required
+                    value={totalAmount}
+                    onChange={(e) => setTotalAmount(e.target.value)}
+                    placeholder="45.50"
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Tarikh Janji Bayar
+                  </label>
+                  <input
+                    type="date"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Senarai Barang / Catatan
+                </label>
+                <textarea
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Contoh: Beras 5kg, telur 1 papan, minyak masak"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold mt-2 transition"
+              >
+                Simpan Rekod Hutang
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Receive Payment Modal */}
+      {payingEntry && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-sm p-6 shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-lg font-extrabold text-slate-900">Terima Bayaran Hutang</h2>
+              <button
+                type="button"
+                onClick={() => setPayingEntry(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500 mb-4">
+              Pelanggan: <strong className="text-slate-900">{payingEntry.customerName}</strong> •
+              Baki semasa:{' '}
+              <strong className="text-red-600">
+                {formatRM(Math.max(0, payingEntry.totalAmount - payingEntry.paidAmount))}
+              </strong>
+            </p>
+            <form onSubmit={handlePaymentSubmit} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Jumlah Bayaran (RM)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.10"
+                  required
+                  value={payAmount}
+                  onChange={(e) => setPayAmount(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Kaedah Bayaran
+                </label>
+                <select
+                  value={payMethod}
+                  onChange={(e) => setPayMethod(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white"
+                >
+                  <option>Tunai</option>
+                  <option>DuitNow QR</option>
+                  <option>Pindahan Bank</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Catatan (Pilihan)
+                </label>
+                <input
+                  type="text"
+                  value={payNote}
+                  onChange={(e) => setPayNote(e.target.value)}
+                  placeholder="Contoh: Bayar separuh dahulu"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold mt-2 transition"
+              >
+                Sahkan Bayaran
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,472 @@
+'use client';
+
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  Buku555Entry,
+  InventoryItem,
+  PlanTier,
+  ReceiptRecord,
+  ScannedLineItem,
+  StoreProfile,
+} from '@/types';
+import {
+  computeRollingRenewal,
+  evaluateSubscription,
+  SubscriptionEvaluation,
+} from '@/lib/plans';
+import {
+  getInitialDemoBuku555,
+  getInitialDemoInventory,
+  getInitialDemoReceipts,
+} from '@/lib/demo-data';
+
+const STORAGE_KEY = 'snapstok_ai_v4_state';
+
+interface PersistedState {
+  store: StoreProfile | null;
+  inventory: InventoryItem[];
+  receipts: ReceiptRecord[];
+  buku555: Buku555Entry[];
+}
+
+interface StoreContextValue {
+  hydrated: boolean;
+  store: StoreProfile | null;
+  subscription: SubscriptionEvaluation | null;
+  inventory: InventoryItem[];
+  receipts: ReceiptRecord[];
+  buku555: Buku555Entry[];
+  hasDemoData: boolean;
+  toast: { type: 'success' | 'info' | 'warning'; message: string } | null;
+  clearToast: () => void;
+  showToast: (message: string, type?: 'success' | 'info' | 'warning') => void;
+  loginStore: (store: StoreProfile) => void;
+  logoutStore: () => void;
+  recordApprovedScan: (params: {
+    supplierName: string;
+    receiptNo: string;
+    receiptDate: string;
+    totalAmount: number;
+    imageHash: string;
+    receiptFingerprint: string;
+    items: ScannedLineItem[];
+  }) => void;
+  deductScanQuotaOnly: () => void;
+  addInventoryItem: (item: Omit<InventoryItem, 'id' | 'updatedAt'>) => void;
+  updateInventoryItem: (id: string, patch: Partial<InventoryItem>) => void;
+  deleteInventoryItem: (id: string) => void;
+  addBuku555Entry: (entry: {
+    customerName: string;
+    customerPhone: string;
+    notes: string;
+    totalAmount: number;
+    dueDate: string;
+  }) => void;
+  recordBuku555Payment: (entryId: string, amount: number, method: string, note: string) => void;
+  markBuku555Reminded: (entryId: string) => void;
+  deleteBuku555Entry: (entryId: string) => void;
+  clearDemoData: () => Promise<void>;
+  activatePaidPlan: (planTier: Exclude<PlanTier, 'free'>) => void;
+}
+
+const StoreContext = createContext<StoreContextValue | null>(null);
+
+export function StoreProvider({ children }: { children: React.ReactNode }) {
+  const [hydrated, setHydrated] = useState(false);
+  const [store, setStore] = useState<StoreProfile | null>(null);
+  const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
+  const [buku555, setBuku555] = useState<Buku555Entry[]>([]);
+  const [toast, setToast] = useState<{ type: 'success' | 'info' | 'warning'; message: string } | null>(
+    null
+  );
+
+  const showToast = (message: string, type: 'success' | 'info' | 'warning' = 'success') => {
+    setToast({ type, message });
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Load persisted state on mount
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PersistedState;
+        setStore(parsed.store || null);
+        setInventory(Array.isArray(parsed.inventory) ? parsed.inventory : []);
+        setReceipts(Array.isArray(parsed.receipts) ? parsed.receipts : []);
+        setBuku555(Array.isArray(parsed.buku555) ? parsed.buku555 : []);
+      }
+    } catch {
+      // ignore storage errors
+    } finally {
+      setHydrated(true);
+    }
+  }, []);
+
+  // Persist state changes
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      const state: PersistedState = { store, inventory, receipts, buku555 };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // ignore storage errors
+    }
+  }, [hydrated, store, inventory, receipts, buku555]);
+
+  // Handle ToyyibPay FPX Return URL (auto-activate Rolling 30d + 3d grace + reset quota to 0 + clear demo)
+  useEffect(() => {
+    if (!hydrated || !store) return;
+    const params = new URLSearchParams(window.location.search);
+    const paymentStatus = params.get('payment_status');
+    const statusId = params.get('status_id');
+    const planParam = params.get('plan') as Exclude<PlanTier, 'free'> | null;
+
+    if (
+      (paymentStatus === 'success' || statusId === '1') &&
+      planParam &&
+      ['asas', 'pro', 'bisnes'].includes(planParam)
+    ) {
+      const renewal = computeRollingRenewal(
+        store.planTier === 'free' ? undefined : store.subscriptionEndsAt,
+        planParam
+      );
+      setStore((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...renewal,
+              demoCleared: true,
+            }
+          : prev
+      );
+      setInventory((prev) => prev.filter((item) => !item.isDemo));
+      setReceipts((prev) => prev.filter((r) => !r.isDemo));
+      setBuku555((prev) => prev.filter((b) => !b.isDemo));
+
+      showToast(
+        `Pembayaran FPX berjaya! Pelan Rolling 30 Hari aktif, kuota direset ke 0 & data demo telah dikosongkan.`,
+        'success'
+      );
+
+      // Bersihkan parameter URL
+      const cleanUrl = window.location.pathname;
+      window.history.replaceState({}, '', cleanUrl);
+    } else if (statusId === '3') {
+      showToast('Pembayaran FPX tidak berjaya atau dibatalkan. Anda boleh cuba semula.', 'warning');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, [hydrated, store]);
+
+  const subscription = useMemo(
+    () => (store ? evaluateSubscription(store) : null),
+    [store]
+  );
+
+  const hasDemoData = useMemo(
+    () =>
+      inventory.some((i) => i.isDemo) ||
+      receipts.some((r) => r.isDemo) ||
+      buku555.some((b) => b.isDemo),
+    [inventory, receipts, buku555]
+  );
+
+  const loginStore = (newStore: StoreProfile) => {
+    setStore(newStore);
+    if (!newStore.demoCleared && inventory.length === 0 && buku555.length === 0) {
+      setInventory(getInitialDemoInventory());
+      setReceipts(getInitialDemoReceipts());
+      setBuku555(getInitialDemoBuku555());
+    }
+    showToast(`Selamat datang ke ${newStore.storeName}!`, 'success');
+  };
+
+  const logoutStore = () => {
+    setStore(null);
+    showToast('Anda telah log keluar daripada akaun kedai.', 'info');
+  };
+
+  const deductScanQuotaOnly = () => {
+    setStore((prev) =>
+      prev
+        ? {
+            ...prev,
+            scansUsed: prev.scansUsed + 1,
+          }
+        : prev
+    );
+  };
+
+  const recordApprovedScan = (params: {
+    supplierName: string;
+    receiptNo: string;
+    receiptDate: string;
+    totalAmount: number;
+    imageHash: string;
+    receiptFingerprint: string;
+    items: ScannedLineItem[];
+  }) => {
+    const now = new Date().toISOString();
+    const receiptId = `rcpt-${Date.now()}`;
+
+    const newReceipt: ReceiptRecord = {
+      id: receiptId,
+      supplierName: params.supplierName,
+      receiptNo: params.receiptNo,
+      receiptDate: params.receiptDate,
+      totalAmount: params.totalAmount,
+      imageHash: params.imageHash,
+      receiptFingerprint: params.receiptFingerprint,
+      itemsCount: params.items.length,
+      createdAt: now,
+      isDemo: false,
+    };
+
+    const newItems: InventoryItem[] = params.items.map((it, index) => ({
+      id: `inv-${Date.now()}-${index}`,
+      receiptId,
+      productName: it.productName,
+      category: it.category,
+      supplierName: params.supplierName,
+      cartonQty: it.cartonQty,
+      unitsPerCarton: it.unitsPerCarton,
+      totalUnits: it.totalUnits,
+      unitLabel: it.unitLabel,
+      cartonCost: it.cartonCost,
+      unitCost: it.unitCost,
+      sellingPrice: it.sellingPrice,
+      expiryDate: it.expiryDate,
+      lowStockThreshold: Math.max(5, Math.round(it.unitsPerCarton * 0.25)),
+      updatedAt: now,
+      isDemo: false,
+    }));
+
+    setReceipts((prev) => [newReceipt, ...prev]);
+    setInventory((prev) => [...newItems, ...prev]);
+    showToast(
+      `${newItems.length} item daripada ${params.supplierName} berjaya dimasukkan ke stok runcit!`,
+      'success'
+    );
+  };
+
+  const addInventoryItem = (item: Omit<InventoryItem, 'id' | 'updatedAt'>) => {
+    const newItem: InventoryItem = {
+      ...item,
+      id: `inv-${Date.now()}`,
+      updatedAt: new Date().toISOString(),
+      isDemo: false,
+    };
+    setInventory((prev) => [newItem, ...prev]);
+    showToast(`${item.productName} telah ditambah ke inventori.`, 'success');
+  };
+
+  const updateInventoryItem = (id: string, patch: Partial<InventoryItem>) => {
+    setInventory((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, ...patch, updatedAt: new Date().toISOString() } : item
+      )
+    );
+  };
+
+  const deleteInventoryItem = (id: string) => {
+    setInventory((prev) => prev.filter((item) => item.id !== id));
+    showToast('Item stok telah dipadam.', 'info');
+  };
+
+  const addBuku555Entry = (entry: {
+    customerName: string;
+    customerPhone: string;
+    notes: string;
+    totalAmount: number;
+    dueDate: string;
+  }) => {
+    const newEntry: Buku555Entry = {
+      id: `b555-${Date.now()}`,
+      customerName: entry.customerName.trim(),
+      customerPhone: entry.customerPhone.trim(),
+      notes: entry.notes.trim(),
+      totalAmount: Number(entry.totalAmount),
+      paidAmount: 0,
+      status: 'unpaid',
+      dueDate: entry.dueDate,
+      createdAt: new Date().toISOString(),
+      payments: [],
+      isDemo: false,
+    };
+
+    setBuku555((prev) => [newEntry, ...prev]);
+    showToast(`Rekod Buku 555 untuk ${newEntry.customerName} disimpan.`, 'success');
+
+    // Sync senyap ke Google Sheets Webhook (jika aktif di pelayan)
+    void fetch('/api/sync-sheets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        event: 'buku555_updated',
+        storeName: store?.storeName || 'Kedai Runcit',
+        data: {
+          customerName: newEntry.customerName,
+          customerPhone: newEntry.customerPhone,
+          notes: newEntry.notes,
+          totalAmount: newEntry.totalAmount,
+          paidAmount: 0,
+          balance: newEntry.totalAmount,
+          status: 'unpaid',
+        },
+      }),
+    }).catch(() => {});
+  };
+
+  const recordBuku555Payment = (
+    entryId: string,
+    amount: number,
+    method: string,
+    note: string
+  ) => {
+    let updatedSnapshot: Buku555Entry | null = null;
+
+    setBuku555((prev) =>
+      prev.map((entry) => {
+        if (entry.id !== entryId) return entry;
+        const newPaid = Math.min(entry.totalAmount, Number((entry.paidAmount + amount).toFixed(2)));
+        const newStatus: Buku555Entry['status'] =
+          newPaid >= entry.totalAmount ? 'paid' : newPaid > 0 ? 'partial' : 'unpaid';
+
+        updatedSnapshot = {
+          ...entry,
+          paidAmount: newPaid,
+          status: newStatus,
+          payments: [
+            {
+              id: `pay-${Date.now()}`,
+              amount,
+              paymentMethod: method,
+              note,
+              paidAt: new Date().toISOString(),
+            },
+            ...entry.payments,
+          ],
+        };
+        return updatedSnapshot;
+      })
+    );
+
+    showToast('Bayaran hutang Buku 555 telah direkodkan.', 'success');
+
+    if (updatedSnapshot) {
+      const snap = updatedSnapshot as Buku555Entry;
+      void fetch('/api/sync-sheets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          event: 'buku555_updated',
+          storeName: store?.storeName || 'Kedai Runcit',
+          data: {
+            customerName: snap.customerName,
+            customerPhone: snap.customerPhone,
+            notes: snap.notes,
+            totalAmount: snap.totalAmount,
+            paidAmount: snap.paidAmount,
+            balance: Math.max(0, snap.totalAmount - snap.paidAmount),
+            status: snap.status,
+          },
+        }),
+      }).catch(() => {});
+    }
+  };
+
+  const markBuku555Reminded = (entryId: string) => {
+    setBuku555((prev) =>
+      prev.map((entry) =>
+        entry.id === entryId ? { ...entry, lastRemindedAt: new Date().toISOString() } : entry
+      )
+    );
+  };
+
+  const deleteBuku555Entry = (entryId: string) => {
+    setBuku555((prev) => prev.filter((entry) => entry.id !== entryId));
+    showToast('Rekod Buku 555 telah dipadam.', 'info');
+  };
+
+  const clearDemoData = async () => {
+    if (store?.id) {
+      await fetch('/api/demo/clear', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ storeId: store.id }),
+      }).catch(() => {});
+    }
+
+    setInventory((prev) => prev.filter((item) => !item.isDemo));
+    setReceipts((prev) => prev.filter((r) => !r.isDemo));
+    setBuku555((prev) => prev.filter((b) => !b.isDemo));
+    setStore((prev) => (prev ? { ...prev, demoCleared: true } : prev));
+    showToast('Semua data demo telah dikosongkan. Akaun anda kini 100% data sebenar.', 'success');
+  };
+
+  const activatePaidPlan = (planTier: Exclude<PlanTier, 'free'>) => {
+    setStore((prev) => {
+      if (!prev) return prev;
+      const renewal = computeRollingRenewal(
+        prev.planTier === 'free' ? undefined : prev.subscriptionEndsAt,
+        planTier
+      );
+      return {
+        ...prev,
+        ...renewal,
+        demoCleared: true,
+      };
+    });
+    setInventory((prev) => prev.filter((item) => !item.isDemo));
+    setReceipts((prev) => prev.filter((r) => !r.isDemo));
+    setBuku555((prev) => prev.filter((b) => !b.isDemo));
+    showToast(
+      'Langganan Rolling 30 Hari + 3 Hari Tempoh Ehsan diaktifkan! Kuota direset ke 0 & data demo dikosongkan.',
+      'success'
+    );
+  };
+
+  return (
+    <StoreContext.Provider
+      value={{
+        hydrated,
+        store,
+        subscription,
+        inventory,
+        receipts,
+        buku555,
+        hasDemoData,
+        toast,
+        clearToast: () => setToast(null),
+        showToast,
+        loginStore,
+        logoutStore,
+        recordApprovedScan,
+        deductScanQuotaOnly,
+        addInventoryItem,
+        updateInventoryItem,
+        deleteInventoryItem,
+        addBuku555Entry,
+        recordBuku555Payment,
+        markBuku555Reminded,
+        deleteBuku555Entry,
+        clearDemoData,
+        activatePaidPlan,
+      }}
+    >
+      {children}
+    </StoreContext.Provider>
+  );
+}
+
+export function useStore() {
+  const ctx = useContext(StoreContext);
+  if (!ctx) throw new Error('useStore must be used inside StoreProvider');
+  return ctx;
+}
