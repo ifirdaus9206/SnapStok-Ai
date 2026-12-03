@@ -85,9 +85,17 @@ export function LoginScreen() {
         {/* Left Hero Panel */}
         <div className="bg-emerald-700 text-white p-8 md:p-10 flex flex-col justify-between">
           <div>
-            <div className="inline-flex items-center gap-2.5 bg-white/15 backdrop-blur px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide mb-6">
-              <Camera className="w-4 h-4 text-emerald-200" />
-              <span>SNAPSTOK AI v4 • PWA KEDAI RUNCIT</span>
+            <div className="flex items-center gap-3 mb-6">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/logo.jpg"
+                alt="Logo SnapStok AI"
+                className="w-12 h-12 rounded-2xl shadow-md border border-white/20 object-cover"
+              />
+              <div className="inline-flex items-center gap-2 bg-white/15 backdrop-blur px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide">
+                <Camera className="w-3.5 h-3.5 text-emerald-200" />
+                <span>SNAPSTOK AI v4 • PWA KEDAI RUNCIT</span>
+              </div>
             </div>
             <h1 className="text-3xl font-extrabold tracking-tight leading-tight">
               Urus Stok, Resit &amp; Buku 555 Dalam Satu Aplikasi.

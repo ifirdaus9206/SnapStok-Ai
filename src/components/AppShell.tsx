@@ -52,9 +52,12 @@ export function AppShell() {
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex md:w-64 md:flex-col bg-white border-r border-slate-200/80 p-5 shrink-0 sticky top-0 h-screen">
         <div className="flex items-center gap-2.5 pb-6 border-b border-slate-100">
-          <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm">
-            <Camera className="w-5 h-5" />
-          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo.jpg"
+            alt="Logo SnapStok AI"
+            className="w-10 h-10 rounded-xl shadow-sm object-cover border border-slate-200/70"
+          />
           <div className="min-w-0">
             <p className="font-extrabold text-slate-900 leading-none">SnapStok AI</p>
             <p className="text-[11px] font-semibold text-emerald-700 mt-1 truncate">
@@ -94,10 +97,13 @@ export function AppShell() {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Mobile Top Bar */}
         <header className="md:hidden sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/80 px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
-              <Camera className="w-4 h-4" />
-            </div>
+          <div className="flex items-center gap-2.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/logo.jpg"
+              alt="Logo SnapStok AI"
+              className="w-9 h-9 rounded-xl shadow-xs object-cover border border-slate-200/70"
+            />
             <div>
               <p className="font-extrabold text-slate-900 text-sm leading-none">SnapStok AI v4</p>
               <p className="text-[11px] text-slate-500 truncate max-w-[180px]">{store.storeName}</p>

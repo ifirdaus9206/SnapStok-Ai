@@ -21,11 +21,11 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
   asas: {
     id: 'asas',
     name: 'Pelan Asas',
-    priceRm: 29,
-    scanQuota: 100,
+    priceRm: 59,
+    scanQuota: 150,
     description: 'Untuk kedai runcit & gerai harian yang aktif.',
     features: [
-      '100 imbasan resit AI / Rolling 30 hari',
+      '150 imbasan resit AI / Rolling 30 hari',
       'Auto-Reset kuota ke 0 setiap pembaharuan',
       '3 hari tempoh ehsan selepas tamat langganan',
       'Anti-Resit Berganda & Penukar Karton automatik',
@@ -35,12 +35,12 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
   pro: {
     id: 'pro',
     name: 'Pelan Pro',
-    priceRm: 59,
-    scanQuota: 350,
+    priceRm: 129,
+    scanQuota: 500,
     badge: 'Paling Popular',
     description: 'Pilihan utama pasar mini & kedai serbaneka.',
     features: [
-      '350 imbasan resit AI / Rolling 30 hari',
+      '500 imbasan resit AI / Rolling 30 hari',
       'Auto-Reset kuota ke 0 setiap pembaharuan',
       '3 hari tempoh ehsan tanpa gangguan data',
       'Pengesan Tarikh Luput + amaran stok kritikal',
@@ -50,11 +50,11 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
   bisnes: {
     id: 'bisnes',
     name: 'Pelan Bisnes',
-    priceRm: 99,
-    scanQuota: 1000,
+    priceRm: 249,
+    scanQuota: 1500,
     description: 'Untuk pemborong kecil & kedai berbilang pembekal.',
     features: [
-      '1,000 imbasan resit AI / Rolling 30 hari',
+      '1,500 imbasan resit AI / Rolling 30 hari',
       'Auto-Reset kuota ke 0 setiap pembaharuan',
       '3 hari tempoh ehsan + sokongan keutamaan',
       'Semua ciri AI Gatekeeper & Anti-Resit Berganda',
