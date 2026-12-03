@@ -88,9 +88,9 @@ export function LoginScreen() {
             <div className="flex items-center gap-3 mb-6">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src="/logo.jpg"
+                src="/logo.png"
                 alt="Logo SnapStok AI"
-                className="w-12 h-12 rounded-2xl shadow-md border border-white/20 object-cover"
+                className="w-14 h-14 rounded-full shadow-md border-2 border-amber-300/60 object-cover bg-black"
               />
               <div className="inline-flex items-center gap-2 bg-white/15 backdrop-blur px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide">
                 <Camera className="w-3.5 h-3.5 text-emerald-200" />

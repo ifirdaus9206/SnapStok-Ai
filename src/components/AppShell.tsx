@@ -54,9 +54,9 @@ export function AppShell() {
         <div className="flex items-center gap-2.5 pb-6 border-b border-slate-100">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src="/logo.jpg"
+            src="/logo.png"
             alt="Logo SnapStok AI"
-            className="w-10 h-10 rounded-xl shadow-sm object-cover border border-slate-200/70"
+            className="w-10 h-10 rounded-full shadow-sm object-cover border border-amber-400/50 bg-black"
           />
           <div className="min-w-0">
             <p className="font-extrabold text-slate-900 leading-none">SnapStok AI</p>
@@ -100,9 +100,9 @@ export function AppShell() {
           <div className="flex items-center gap-2.5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/logo.jpg"
+              src="/logo.png"
               alt="Logo SnapStok AI"
-              className="w-9 h-9 rounded-xl shadow-xs object-cover border border-slate-200/70"
+              className="w-9 h-9 rounded-full shadow-xs object-cover border border-amber-400/50 bg-black"
             />
             <div>
               <p className="font-extrabold text-slate-900 text-sm leading-none">SnapStok AI v4</p>
