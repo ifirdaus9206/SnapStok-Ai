@@ -86,29 +86,61 @@ export async function POST(req: NextRequest) {
       existingFingerprints: Array.from(combinedFingerprints),
     });
 
-    // Jika LULUS AI Gatekeeper + bukan resit berganda -> rekod & tolak kuota di Supabase + sync Google Sheets secara senyap
+    // Jika LULUS AI Gatekeeper + bukan resit berganda ->
+    // 1. Auto-simpan resit & SEMUA barang terus ke Supabase (inventory_items)
+    // 2. Tolak 1 kuota
+    // 3. Hantar gambar resit + senarai barang terus ke Google Drive & Google Sheets Webhook
     if (result.approved && result.receipt) {
       if (supabase && storeId && /^[0-9a-f-]{36}$/i.test(storeId)) {
-        await supabase.from('receipts').insert({
-          store_id: storeId,
-          supplier_name: result.receipt.supplierName,
-          receipt_no: result.receipt.receiptNo,
-          receipt_date: result.receipt.receiptDate,
-          total_amount: result.receipt.totalAmount,
-          image_hash: result.imageHash,
-          receipt_fingerprint: result.receiptFingerprint,
-          gatekeeper_status: 'approved',
-          gatekeeper_reason: result.reason,
-          quota_deducted: true,
-          items_count: result.receipt.items.length,
-          raw_items: result.receipt.items,
-          is_demo: false,
-        });
+        const { data: insertedReceipt } = await supabase
+          .from('receipts')
+          .insert({
+            store_id: storeId,
+            supplier_name: result.receipt.supplierName,
+            receipt_no: result.receipt.receiptNo,
+            receipt_date: result.receipt.receiptDate,
+            total_amount: result.receipt.totalAmount,
+            image_hash: result.imageHash,
+            receipt_fingerprint: result.receiptFingerprint,
+            gatekeeper_status: 'approved',
+            gatekeeper_reason: result.reason,
+            quota_deducted: true,
+            items_count: result.receipt.items.length,
+            raw_items: result.receipt.items,
+            is_demo: false,
+          })
+          .select('id')
+          .single();
+
+        if (result.receipt.items.length > 0) {
+          const inventoryRows = result.receipt.items.map((it) => ({
+            store_id: storeId,
+            receipt_id: insertedReceipt?.id || null,
+            product_name: it.productName,
+            category: it.category,
+            supplier_name: result.receipt!.supplierName,
+            carton_qty: it.cartonQty,
+            units_per_carton: it.unitsPerCarton,
+            total_units: it.totalUnits,
+            unit_label: it.unitLabel,
+            carton_cost: it.cartonCost,
+            unit_cost: it.unitCost,
+            selling_price: it.sellingPrice,
+            expiry_date: it.expiryDate || null,
+            low_stock_threshold: Math.max(5, Math.round(it.unitsPerCarton * 0.25)),
+            is_demo: false,
+          }));
+          await supabase.from('inventory_items').insert(inventoryRows);
+        }
 
         await supabase.rpc('increment_scan_quota', { p_store_id: storeId });
       }
 
-      // Sync senyap ke Google Sheets Apps Script Webhook (jika ditetapkan di pelayan)
+      // Sync senyap ke Google Drive & Google Sheets Apps Script Webhook (termasuk gambar resit)
+      const cleanBase64 = String(imageBase64).includes(',')
+        ? String(imageBase64).split(',')[1]
+        : String(imageBase64);
+
       void forwardToGoogleSheets({
         event: 'receipt_scanned',
         storeName: storeName || 'Kedai Runcit',
@@ -119,6 +151,8 @@ export async function POST(req: NextRequest) {
           totalAmount: result.receipt.totalAmount,
           itemsCount: result.receipt.items.length,
           fingerprint: result.receiptFingerprint,
+          imageBase64: cleanBase64,
+          mimeType: mimeType || 'image/jpeg',
           items: result.receipt.items,
         },
       });

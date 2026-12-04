@@ -1,21 +1,29 @@
 /**
  * ============================================================================
- * SnapStok AI v4 — Google Sheets Apps Script Webhook
+ * SnapStok AI v4 — Google Drive & Google Sheets Apps Script Webhook
  * ============================================================================
- * Cara pasang (Untuk Pentadbir Sistem / Pemilik SaaS sahaja):
- * 1. Buka Google Sheets baru di Google Drive.
+ * Fungsi automatik apabila resit diimbas:
+ * 1. Simpan GAMBAR RESIT terus ke folder Google Drive:
+ *    "SnapStok AI - Resit Pembekal/<Nama Kedai>/<Tarikh>_<NoResit>.jpg"
+ * 2. Rekod maklumat resit + pautan gambar Google Drive ke helaian "Resit_Imbasan".
+ * 3. Rekod SEMUA senarai barang (siap tukar Karton ke Unit Runcit) ke helaian "Stok_Inventori".
+ * 4. Rekod Buku 555 & bayaran FPX ke helaian masing-masing.
+ *
+ * Cara pasang (Untuk Pentadbir Sistem / Pemilik Akaun Google Drive):
+ * 1. Buka Google Sheets baru di Google Drive anda.
  * 2. Klik menu Extensions -> Apps Script.
  * 3. Padam kod sedia ada dan tampal keseluruhan fail ini.
- * 4. (Pilihan) Tetapkan WEBHOOK_SECRET yang sama dengan GOOGLE_SHEETS_WEBHOOK_SECRET di Vercel.
- * 5. Klik Deploy -> New deployment -> Web app:
+ * 4. Klik Deploy -> New deployment -> Web app:
  *    - Execute as: Me
  *    - Who has access: Anyone
- * 6. Salin Web App URL dan masukkan ke pemboleh ubah persekitaran pelayan:
+ * 5. Beri kebenaran Google Drive & Google Sheets apabila diminta.
+ * 6. Salin Web App URL dan masukkan ke Vercel Environment Variables:
  *    GOOGLE_SHEETS_WEBHOOK_URL=https://script.google.com/macros/s/.../exec
  * ============================================================================
  */
 
 var WEBHOOK_SECRET = ''; // Biarkan kosong atau samakan dengan GOOGLE_SHEETS_WEBHOOK_SECRET
+var ROOT_DRIVE_FOLDER_NAME = 'SnapStok AI - Resit Pembekal';
 
 function getOrCreateSheet(ss, name, headers) {
   var sheet = ss.getSheetByName(name);
@@ -26,6 +34,31 @@ function getOrCreateSheet(ss, name, headers) {
     sheet.setFrozenRows(1);
   }
   return sheet;
+}
+
+function getOrCreateFolder(parent, folderName) {
+  var safeName = String(folderName || 'Kedai Runcit').replace(/[\/\\:*?"<>|]/g, '_');
+  var iter = parent ? parent.getFoldersByName(safeName) : DriveApp.getFoldersByName(safeName);
+  if (iter.hasNext()) {
+    return iter.next();
+  }
+  return parent ? parent.createFolder(safeName) : DriveApp.createFolder(safeName);
+}
+
+function saveReceiptImageToDrive(storeName, receiptDate, receiptNo, imageBase64, mimeType) {
+  if (!imageBase64) return '';
+  try {
+    var rootFolder = getOrCreateFolder(null, ROOT_DRIVE_FOLDER_NAME);
+    var storeFolder = getOrCreateFolder(rootFolder, storeName);
+    var bytes = Utilities.base64Decode(imageBase64);
+    var ext = mimeType && mimeType.indexOf('png') !== -1 ? 'png' : 'jpg';
+    var fileName = (receiptDate || 'resit') + '_' + (receiptNo || Date.now()) + '.' + ext;
+    var blob = Utilities.newBlob(bytes, mimeType || 'image/jpeg', fileName);
+    var file = storeFolder.createFile(blob);
+    return file.getUrl();
+  } catch (err) {
+    return '';
+  }
 }
 
 function doPost(e) {
@@ -46,6 +79,16 @@ function doPost(e) {
     var data = payload.data || {};
 
     if (eventType === 'receipt_scanned') {
+      // 1. Simpan gambar resit ke Google Drive
+      var driveUrl = saveReceiptImageToDrive(
+        storeName,
+        data.receiptDate,
+        data.receiptNo,
+        data.imageBase64,
+        data.mimeType
+      );
+
+      // 2. Simpan rekod resit ke helaian Resit_Imbasan
       var receiptSheet = getOrCreateSheet(ss, 'Resit_Imbasan', [
         'Masa',
         'Kedai',
@@ -54,6 +97,7 @@ function doPost(e) {
         'Tarikh_Resit',
         'Jumlah_RM',
         'Bilangan_Item',
+        'Pautan_Gambar_Google_Drive',
         'Cap_Jari_Anti_Berganda'
       ]);
 
@@ -65,13 +109,16 @@ function doPost(e) {
         data.receiptDate || '',
         Number(data.totalAmount || 0).toFixed(2),
         Number(data.itemsCount || 0),
+        driveUrl,
         data.fingerprint || ''
       ]);
 
+      // 3. Simpan SEMUA senarai barang ke helaian Stok_Inventori
       if (Array.isArray(data.items) && data.items.length > 0) {
         var stockSheet = getOrCreateSheet(ss, 'Stok_Inventori', [
           'Masa',
           'Kedai',
+          'Pembekal',
           'Nama_Produk',
           'Kategori',
           'Karton',
@@ -80,13 +127,15 @@ function doPost(e) {
           'Kos_Karton_RM',
           'Kos_Seunit_RM',
           'Harga_Jual_RM',
-          'Tarikh_Luput'
+          'Tarikh_Luput',
+          'Pautan_Resit_Drive'
         ]);
 
         data.items.forEach(function (item) {
           stockSheet.appendRow([
             timestamp,
             storeName,
+            data.supplierName || '',
             item.productName || '',
             item.category || 'Barangan Runcit',
             Number(item.cartonQty || 1),
@@ -95,7 +144,8 @@ function doPost(e) {
             Number(item.cartonCost || 0).toFixed(2),
             Number(item.unitCost || 0).toFixed(2),
             Number(item.sellingPrice || 0).toFixed(2),
-            item.expiryDate || ''
+            item.expiryDate || '',
+            driveUrl
           ]);
         });
       }
@@ -159,6 +209,6 @@ function doPost(e) {
 
 function doGet() {
   return ContentService.createTextOutput(
-    JSON.stringify({ ok: true, service: 'SnapStok AI v4 Google Sheets Webhook' })
+    JSON.stringify({ ok: true, service: 'SnapStok AI v4 Google Drive & Sheets Webhook' })
   ).setMimeType(ContentService.MimeType.JSON);
 }

@@ -147,7 +147,9 @@ export function AppShell() {
 
         <main className="flex-1 max-w-5xl w-full mx-auto p-4 md:p-8">
           {activeTab === 'dashboard' && <DashboardView onNavigate={setActiveTab} />}
-          {activeTab === 'scan' && <ScanReceiptView />}
+          {activeTab === 'scan' && (
+            <ScanReceiptView onGoToInventory={() => setActiveTab('inventory')} />
+          )}
           {activeTab === 'inventory' && <InventoryExpiryView />}
           {activeTab === 'buku555' && <Buku555View />}
           {activeTab === 'billing' && <BillingAccountView />}

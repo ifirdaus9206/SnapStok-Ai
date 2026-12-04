@@ -3,21 +3,26 @@
 import React, { useRef, useState } from 'react';
 import {
   AlertOctagon,
+  ArrowRight,
   Camera,
   CheckCircle2,
+  Cloud,
   Loader2,
   PackageCheck,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
-  Trash2,
   Upload,
 } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
 import { GatekeeperScanResponse, ScannedLineItem } from '@/types';
 import { formatRM } from '@/lib/utils';
 
-export function ScanReceiptView() {
+interface ScanReceiptViewProps {
+  onGoToInventory?: () => void;
+}
+
+export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
   const { store, subscription, receipts, recordApprovedScan, deductScanQuotaOnly } = useStore();
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
@@ -25,19 +30,20 @@ export function ScanReceiptView() {
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState<GatekeeperScanResponse | null>(null);
-
-  // Editable review state after AI Gatekeeper approves receipt
-  const [supplierName, setSupplierName] = useState('');
-  const [receiptNo, setReceiptNo] = useState('');
-  const [receiptDate, setReceiptDate] = useState('');
-  const [items, setItems] = useState<ScannedLineItem[]>([]);
-  const [savedSuccess, setSavedSuccess] = useState(false);
+  const [autoSavedItems, setAutoSavedItems] = useState<ScannedLineItem[]>([]);
+  const [autoSavedMeta, setAutoSavedMeta] = useState<{
+    supplierName: string;
+    receiptNo: string;
+    receiptDate: string;
+    totalAmount: number;
+  } | null>(null);
 
   if (!store || !subscription) return null;
 
   const processFile = async (file: File) => {
-    setSavedSuccess(false);
     setScanResult(null);
+    setAutoSavedItems([]);
+    setAutoSavedMeta(null);
     setScanning(true);
 
     try {
@@ -69,14 +75,32 @@ export function ScanReceiptView() {
       const data = (await res.json()) as GatekeeperScanResponse;
       setScanResult(data);
 
+      // AUTO-MASUK TERUS KE SENARAI BARANG (1-Langkah Sahaja — Tak Perlu Isi Manual!)
       if (data.approved && data.receipt) {
         if (data.quotaDeducted) {
           deductScanQuotaOnly();
         }
-        setSupplierName(data.receipt.supplierName);
-        setReceiptNo(data.receipt.receiptNo);
-        setReceiptDate(data.receipt.receiptDate);
-        setItems(data.receipt.items);
+
+        const extractedItems = data.receipt.items || [];
+        if (extractedItems.length > 0) {
+          recordApprovedScan({
+            supplierName: data.receipt.supplierName,
+            receiptNo: data.receipt.receiptNo,
+            receiptDate: data.receipt.receiptDate,
+            totalAmount: data.receipt.totalAmount,
+            imageHash: data.imageHash || `hash-${Date.now()}`,
+            receiptFingerprint: data.receiptFingerprint || `fp-${Date.now()}`,
+            items: extractedItems,
+          });
+        }
+
+        setAutoSavedItems(extractedItems);
+        setAutoSavedMeta({
+          supplierName: data.receipt.supplierName,
+          receiptNo: data.receipt.receiptNo,
+          receiptDate: data.receipt.receiptDate,
+          totalAmount: data.receipt.totalAmount,
+        });
       }
     } catch {
       setScanResult({
@@ -98,67 +122,6 @@ export function ScanReceiptView() {
     e.target.value = '';
   };
 
-  const updateItemField = (
-    id: string,
-    field: keyof ScannedLineItem,
-    value: string | number
-  ) => {
-    setItems((prev) =>
-      prev.map((it) => {
-        if (it.id !== id) return it;
-        const next = { ...it, [field]: value };
-        const cartonQty = Math.max(1, Number(next.cartonQty) || 1);
-        const unitsPerCarton = Math.max(1, Number(next.unitsPerCarton) || 1);
-        const cartonCost = Math.max(0, Number(next.cartonCost) || 0);
-        const totalUnits = cartonQty * unitsPerCarton;
-        const unitCost =
-          totalUnits > 0 ? Number(((cartonCost * cartonQty) / totalUnits).toFixed(2)) : 0;
-
-        return {
-          ...next,
-          cartonQty,
-          unitsPerCarton,
-          totalUnits,
-          unitCost,
-          sellingPrice:
-            field === 'sellingPrice'
-              ? Number(value) || 0
-              : field === 'cartonCost' || field === 'unitsPerCarton' || field === 'cartonQty'
-                ? Number((unitCost * 1.25).toFixed(2))
-                : next.sellingPrice,
-        };
-      })
-    );
-  };
-
-  const removeItem = (id: string) => {
-    setItems((prev) => prev.filter((it) => it.id !== id));
-  };
-
-  const handleConfirmSave = () => {
-    if (!scanResult?.approved || items.length === 0) return;
-    const totalAmount = Number(
-      items.reduce((sum, it) => sum + it.cartonCost * it.cartonQty, 0).toFixed(2)
-    );
-
-    recordApprovedScan({
-      supplierName: supplierName || 'Pembekal Runcit',
-      receiptNo: receiptNo || `RESIT-${Date.now().toString().slice(-5)}`,
-      receiptDate: receiptDate || new Date().toISOString().slice(0, 10),
-      totalAmount,
-      imageHash: scanResult.imageHash || `hash-${Date.now()}`,
-      receiptFingerprint: scanResult.receiptFingerprint || `fp-${Date.now()}`,
-      items,
-    });
-
-    setSavedSuccess(true);
-    setScanResult(null);
-    setItems([]);
-    setPreviewUrl('');
-  };
-
-  const totalDraftCost = items.reduce((sum, it) => sum + it.cartonCost * it.cartonQty, 0);
-
   return (
     <div className="space-y-6">
       {/* Header & Gatekeeper Assurance */}
@@ -166,10 +129,11 @@ export function ScanReceiptView() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-extrabold text-slate-900">
-              AI Scan Resit &amp; Penukar Karton
+              AI Scan Resit Automatik (1-Klik Terus ke Stok)
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">
-              Tangkap gambar resit pembekal untuk kira kos seunit runcit secara automatik.
+              Tangkap gambar resit pembekal — semua barang terus ditukar ke unit runcit, masuk ke{' '}
+              <strong>Senarai Barang</strong> &amp; disandar ke awan secara automatik.
             </p>
           </div>
           <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-200 px-3.5 py-2 rounded-xl text-xs font-bold text-emerald-800 shrink-0">
@@ -228,7 +192,7 @@ export function ScanReceiptView() {
             className="flex items-center justify-center gap-2.5 py-4 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md shadow-emerald-600/20 transition disabled:opacity-50"
           >
             {scanning ? <Loader2 className="w-5 h-5 animate-spin" /> : <Camera className="w-5 h-5" />}
-            <span>{scanning ? 'AI Sedang Menyemak Resit...' : 'Tangkap Gambar Resit'}</span>
+            <span>{scanning ? 'AI Sedang Baca & Masukkan ke Stok...' : 'Tangkap Gambar Resit'}</span>
           </button>
 
           <button
@@ -249,17 +213,6 @@ export function ScanReceiptView() {
           </p>
         )}
       </div>
-
-      {/* Saved Success Feedback */}
-      {savedSuccess && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center gap-3 text-emerald-900">
-          <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-          <p className="text-sm font-semibold">
-            Semua item resit telah ditukar ke unit runcit dan dimasukkan ke dalam stok inventori
-            anda!
-          </p>
-        </div>
-      )}
 
       {/* Gatekeeper / Anti-Duplicate Rejection Feedback (0 Kuota Ditolak!) */}
       {scanResult && !scanResult.approved && (
@@ -297,19 +250,26 @@ export function ScanReceiptView() {
         </div>
       )}
 
-      {/* Approved Receipt Review + Penukar Karton ke Unit Runcit */}
-      {scanResult?.approved && items.length > 0 && (
-        <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-sm space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
-            <div className="flex items-center gap-2.5">
-              <CheckCircle2 className="w-6 h-6 text-emerald-600" />
+      {/* Auto-Saved Confirmation Card (Items ALREADY added directly into Senarai Barang!) */}
+      {scanResult?.approved && autoSavedMeta && (
+        <div className="bg-white rounded-2xl border-2 border-emerald-400 p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-100">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-6 h-6" />
+              </div>
               <div>
-                <h2 className="font-extrabold text-slate-900">
-                  Resit Sah — Semak Penukar Karton ke Unit Runcit
+                <h2 className="font-extrabold text-emerald-900 text-base">
+                  Selesai! {autoSavedItems.length} Barang Terus Masuk ke Senarai Barang
                 </h2>
-                <p className="text-xs text-slate-500">
-                  Ubah bilangan karton, unit per karton, harga jualan atau tarikh luput sebelum
-                  simpan ke stok.
+                <p className="text-xs text-slate-600 mt-0.5">
+                  <strong>{autoSavedMeta.supplierName}</strong> • {autoSavedMeta.receiptNo} •{' '}
+                  {autoSavedMeta.receiptDate} • Jumlah{' '}
+                  <strong className="text-emerald-700">{formatRM(autoSavedMeta.totalAmount)}</strong>
+                </p>
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 mt-1.5 bg-emerald-50 px-2.5 py-1 rounded-full">
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>Disimpan automatik ke Stok Kedai &amp; Sandaran Google Drive</span>
                 </p>
               </div>
             </div>
@@ -317,169 +277,62 @@ export function ScanReceiptView() {
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={previewUrl}
-                alt="Pratonton Resit"
+                alt="Resit Disimpan"
                 className="w-14 h-14 object-cover rounded-xl border border-slate-200"
               />
             )}
           </div>
 
-          {/* Supplier Metadata */}
-          <div className="grid sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Nama Pembekal
-              </label>
-              <input
-                type="text"
-                value={supplierName}
-                onChange={(e) => setSupplierName(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-medium"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">No. Resit</label>
-              <input
-                type="text"
-                value={receiptNo}
-                onChange={(e) => setReceiptNo(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-medium"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Tarikh Resit
-              </label>
-              <input
-                type="date"
-                value={receiptDate}
-                onChange={(e) => setReceiptDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-medium"
-              />
-            </div>
-          </div>
-
-          {/* Carton-to-Unit Line Items */}
-          <div className="space-y-3">
-            {items.map((item) => (
+          {/* Summary of Auto-Added Items */}
+          <div className="space-y-2.5">
+            {autoSavedItems.map((item) => (
               <div
                 key={item.id}
-                className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3"
+                className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <input
-                    type="text"
-                    value={item.productName}
-                    onChange={(e) => updateItemField(item.id, 'productName', e.target.value)}
-                    className="flex-1 bg-white px-3 py-1.5 rounded-lg border border-slate-200 text-sm font-bold text-slate-900"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => removeItem(item.id)}
-                    className="p-2 text-slate-400 hover:text-red-600 rounded-lg"
-                    title="Padam item"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
-                  <div>
-                    <label className="block text-slate-500 font-semibold mb-1">Bil. Karton</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={item.cartonQty}
-                      onChange={(e) =>
-                        updateItemField(item.id, 'cartonQty', Number(e.target.value))
-                      }
-                      className="w-full bg-white px-2.5 py-2 rounded-lg border border-slate-200 font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-500 font-semibold mb-1">Unit / Karton</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={item.unitsPerCarton}
-                      onChange={(e) =>
-                        updateItemField(item.id, 'unitsPerCarton', Number(e.target.value))
-                      }
-                      className="w-full bg-white px-2.5 py-2 rounded-lg border border-slate-200 font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-500 font-semibold mb-1">
-                      Kos 1 Karton (RM)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={item.cartonCost}
-                      onChange={(e) =>
-                        updateItemField(item.id, 'cartonCost', Number(e.target.value))
-                      }
-                      className="w-full bg-white px-2.5 py-2 rounded-lg border border-slate-200 font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-500 font-semibold mb-1">
-                      Harga Jual (RM)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.05"
-                      min={0}
-                      value={item.sellingPrice}
-                      onChange={(e) =>
-                        updateItemField(item.id, 'sellingPrice', Number(e.target.value))
-                      }
-                      className="w-full bg-white px-2.5 py-2 rounded-lg border border-emerald-300 font-bold text-emerald-800"
-                    />
-                  </div>
-                  <div className="col-span-2 sm:col-span-1">
-                    <label className="block text-slate-500 font-semibold mb-1">Tarikh Luput</label>
-                    <input
-                      type="date"
-                      value={item.expiryDate}
-                      onChange={(e) => updateItemField(item.id, 'expiryDate', e.target.value)}
-                      className="w-full bg-white px-2.5 py-2 rounded-lg border border-slate-200 font-medium"
-                    />
-                  </div>
-                </div>
-
-                {/* Live Conversion Pill */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 text-xs">
-                  <span className="font-semibold text-emerald-800 bg-emerald-100/80 px-2.5 py-1 rounded-lg">
-                    Penukar Karton: {item.cartonQty} karton &times; {item.unitsPerCarton} ={' '}
-                    <strong>
+                <div>
+                  <p className="font-bold text-slate-900 text-sm">{item.productName}</p>
+                  <p className="text-slate-500 mt-0.5">
+                    Penukar Karton: <strong>{item.cartonQty} karton &times; {item.unitsPerCarton}</strong> ={' '}
+                    <strong className="text-emerald-700">
                       {item.totalUnits} {item.unitLabel}
                     </strong>
-                  </span>
-                  <span className="text-slate-600">
-                    Kos Seunit: <strong className="text-slate-900">{formatRM(item.unitCost)}</strong>{' '}
-                    • Untung Seunit:{' '}
-                    <strong className="text-emerald-700">
-                      {formatRM(Math.max(0, item.sellingPrice - item.unitCost))}
-                    </strong>
-                  </span>
+                    {item.expiryDate ? ` • Luput: ${item.expiryDate}` : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="text-right">
+                    <p className="text-[11px] text-slate-500">Kos Seunit</p>
+                    <p className="font-bold text-slate-900">{formatRM(item.unitCost)}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[11px] text-slate-500">Harga Jual</p>
+                    <p className="font-extrabold text-emerald-700">{formatRM(item.sellingPrice)}</p>
+                  </div>
                 </div>
               </div>
             ))}
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
-            <div>
-              <p className="text-xs text-slate-500">Jumlah Kos Resit</p>
-              <p className="text-xl font-extrabold text-slate-900">{formatRM(totalDraftCost)}</p>
-            </div>
+          <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            {onGoToInventory && (
+              <button
+                type="button"
+                onClick={onGoToInventory}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md shadow-emerald-600/20 transition"
+              >
+                <PackageCheck className="w-5 h-5" />
+                <span>Lihat di Senarai Barang (Stok &amp; Luput)</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
-              onClick={handleConfirmSave}
-              className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md shadow-emerald-600/20 transition"
+              onClick={() => cameraInputRef.current?.click()}
+              className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm transition"
             >
-              <PackageCheck className="w-5 h-5" />
-              <span>Simpan {items.length} Produk ke Stok Runcit</span>
+              <Camera className="w-4 h-4" />
+              <span>Imbas Resit Seterusnya</span>
             </button>
           </div>
         </div>
