@@ -110,7 +110,13 @@ async function callGeminiModel(
   }
 
   const json = await res.json();
-  const text: string | undefined = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+  const parts: Array<{ text?: string; thought?: boolean }> =
+    json?.candidates?.[0]?.content?.parts || [];
+  const text = parts
+    .filter((p) => !p.thought && typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('')
+    .trim();
   if (!text) return null;
 
   const cleaned = text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
@@ -152,7 +158,7 @@ Jika resit sah dan boleh dibaca, set "isValidReceipt": true, "rejectionType": "n
 
 Pulangkan JSON SAH SAHAJA tanpa sebarang teks lain atau markdown.`;
 
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.0-flash-lite'];
+  const models = ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-2.0-flash-lite'];
   for (const model of models) {
     try {
       const output = await callGeminiModel(model, apiKey, prompt, base64Clean, mimeType);
