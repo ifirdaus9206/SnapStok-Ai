@@ -23,6 +23,12 @@ interface GeminiGatekeeperOutput {
   items?: GeminiRawItem[];
 }
 
+export const GEMINI_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+];
+
 export function sha256Base64(base64Data: string): string {
   const clean = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
   return crypto.createHash('sha256').update(clean).digest('hex');
@@ -57,8 +63,7 @@ function buildLineItems(rawItems: GeminiRawItem[]): ScannedLineItem[] {
     });
 }
 
-function getGeminiEndpoint(model: string, apiKey: string): string {
-  // Sokong kedua-dua kunci Google Cloud Vertex AI Express (AQ....) DAN Google AI Studio (AIza...)
+export function getGeminiEndpoint(model: string, apiKey: string): string {
   if (apiKey.startsWith('AQ.')) {
     return `https://aiplatform.googleapis.com/v1/publishers/google/models/${model}:generateContent?key=${encodeURIComponent(
       apiKey
@@ -69,14 +74,39 @@ function getGeminiEndpoint(model: string, apiKey: string): string {
   )}`;
 }
 
+function extractJsonObject(rawText: string): GeminiGatekeeperOutput | null {
+  const cleaned = rawText
+    .replace(/```json\s*/gi, '')
+    .replace(/```/g, '')
+    .trim();
+
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+    return null;
+  }
+
+  const candidate = cleaned.slice(firstBrace, lastBrace + 1);
+  return JSON.parse(candidate) as GeminiGatekeeperOutput;
+}
+
 async function callGeminiModel(
   model: string,
   apiKey: string,
   prompt: string,
   base64Clean: string,
   mimeType: string
-): Promise<GeminiGatekeeperOutput | null> {
+): Promise<{ output: GeminiGatekeeperOutput | null; status: number; err?: string }> {
   const endpoint = getGeminiEndpoint(model, apiKey);
+
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0.1,
+    responseMimeType: 'application/json',
+  };
+
+  if (model.startsWith('gemini-2.5')) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
 
   const res = await fetch(endpoint, {
     method: 'POST',
@@ -96,17 +126,14 @@ async function callGeminiModel(
           ],
         },
       ],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-      },
+      generationConfig,
     }),
   });
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     console.error(`[SnapStok AI] Gemini ${model} HTTP ${res.status}:`, errText.slice(0, 300));
-    return null;
+    return { output: null, status: res.status, err: errText.slice(0, 200) };
   }
 
   const json = await res.json();
@@ -117,10 +144,13 @@ async function callGeminiModel(
     .map((p) => p.text)
     .join('')
     .trim();
-  if (!text) return null;
 
-  const cleaned = text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-  return JSON.parse(cleaned) as GeminiGatekeeperOutput;
+  if (!text) {
+    return { output: null, status: 200, err: 'Empty text from model' };
+  }
+
+  const parsed = extractJsonObject(text);
+  return { output: parsed, status: 200 };
 }
 
 async function callGeminiGatekeeper(
@@ -134,11 +164,11 @@ async function callGeminiGatekeeper(
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  const prompt = `Anda ialah AI Gatekeeper & Pakar OCR Resit/Invois Kedai Runcit Malaysia (SnapStok AI v4.1).
+  const prompt = `Anda ialah AI Gatekeeper & Pakar OCR Resit/Invois Kedai Runcit Malaysia (SnapStok AI).
 
 TUGAS 1 (AI GATEKEEPER — WAJIB):
 Periksa gambar ini dengan teliti:
-- Jika gambar BUKAN resit, bil, atau invois pembelian barang (contoh: dinding, lantai, muka/selfie, gambar produk semata-mata, skrin kosong, pemandangan), set "isValidReceipt": false, "rejectionType": "non_receipt", dan berikan "rejectionReason" jelas dalam Bahasa Melayu.
+- Jika gambar BUKAN resit, bil, atau invois pembelian barang (contoh: dinding, lantai, muka/selfie, produk semata-mata, skrin kosong, pemandangan), set "isValidReceipt": false, "rejectionType": "non_receipt", dan berikan "rejectionReason" jelas dalam Bahasa Melayu.
 - Jika gambar terlalu kabur, gelap, terpotong atau nama barang/harga tidak dapat dibaca dengan yakin, set "isValidReceipt": false, "rejectionType": "blurry", dan berikan "rejectionReason" jelas dalam Bahasa Melayu.
 
 TUGAS 2 (EKSTRAK 100% ITEM SEBENAR DARI RESIT + PENUKAR KARTON KE UNIT RUNCIT):
@@ -158,11 +188,10 @@ Jika resit sah dan boleh dibaca, set "isValidReceipt": true, "rejectionType": "n
 
 Pulangkan JSON SAH SAHAJA tanpa sebarang teks lain atau markdown.`;
 
-  const models = ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-2.0-flash-lite'];
-  for (const model of models) {
+  for (const model of GEMINI_MODELS) {
     try {
-      const output = await callGeminiModel(model, apiKey, prompt, base64Clean, mimeType);
-      if (output) return { output };
+      const result = await callGeminiModel(model, apiKey, prompt, base64Clean, mimeType);
+      if (result.output) return { output: result.output };
     } catch (err) {
       console.error(`[SnapStok AI] Gemini ${model} parse/network error:`, err);
     }

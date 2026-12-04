@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isSupabaseConfigured } from '@/lib/supabase-server';
 import { isToyyibPayConfigured } from '@/lib/toyyibpay';
+import { GEMINI_MODELS, getGeminiEndpoint } from '@/lib/receipt-gatekeeper';
+
+// 1x1 white PNG untuk uji panggilan Vision sebenar
+const TINY_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
 
 /**
  * Endpoint semakan kesihatan pelayan (tiada sebarang kunci rahsia didedahkan).
  * - GET /api/health         -> semak status env vars
- * - GET /api/health?test=1  -> uji sambungan terus ke Gemini API dan papar kod HTTP
+ * - GET /api/health?test=1  -> uji panggilan Vision ke semua model Gemini & papar kod HTTP sebenar
  */
 export async function GET(req: NextRequest) {
   const rawKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -18,49 +23,59 @@ export async function GET(req: NextRequest) {
         : 'unknown_format';
 
   const runLiveTest = req.nextUrl.searchParams.get('test') === '1';
-  let liveAiTest: Record<string, unknown> | undefined;
+  let liveAiTests: Array<Record<string, unknown>> | undefined;
 
   if (runLiveTest && rawKey) {
-    const model = 'gemini-2.0-flash';
-    const url = rawKey.startsWith('AQ.')
-      ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${model}:generateContent?key=${encodeURIComponent(
-          rawKey
-        )}`
-      : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-          rawKey
-        )}`;
-
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: 'Balas OK sahaja.' }] }],
-        }),
-      });
-      const bodyText = await res.text();
-      liveAiTest = {
-        model,
-        httpStatus: res.status,
-        ok: res.ok,
-        detail: res.ok ? 'Gemini API berjaya dihubungi!' : bodyText.slice(0, 260),
-      };
-    } catch (err) {
-      liveAiTest = {
-        model,
-        ok: false,
-        detail: err instanceof Error ? err.message : 'Network error',
-      };
+    liveAiTests = [];
+    for (const model of GEMINI_MODELS) {
+      const url = getGeminiEndpoint(model, rawKey);
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { text: 'Balas {"ok":true} sahaja.' },
+                  { inlineData: { mimeType: 'image/png', data: TINY_PNG_BASE64 } },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0,
+              responseMimeType: 'application/json',
+              ...(model.startsWith('gemini-2.5')
+                ? { thinkingConfig: { thinkingBudget: 0 } }
+                : {}),
+            },
+          }),
+        });
+        const bodyText = await res.text();
+        liveAiTests.push({
+          model,
+          httpStatus: res.status,
+          ok: res.ok,
+          detail: res.ok ? 'BERJAYA (Vision + JSON aktif)' : bodyText.slice(0, 220),
+        });
+      } catch (err) {
+        liveAiTests.push({
+          model,
+          ok: false,
+          detail: err instanceof Error ? err.message : 'Network error',
+        });
+      }
     }
   }
 
   return NextResponse.json({
     ok: true,
-    version: '4.1.1',
+    version: '4.1.2',
     aiConfigured: Boolean(rawKey),
     aiKeyType,
     supabaseConfigured: isSupabaseConfigured(),
     toyyibpayConfigured: isToyyibPayConfigured(),
-    ...(liveAiTest ? { liveAiTest } : {}),
+    ...(liveAiTests ? { liveAiTests } : {}),
   });
 }
