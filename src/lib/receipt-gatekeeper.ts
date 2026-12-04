@@ -29,61 +29,42 @@ export function sha256Base64(base64Data: string): string {
 }
 
 function buildLineItems(rawItems: GeminiRawItem[]): ScannedLineItem[] {
-  return rawItems.map((item, idx) => {
-    const cartonQty = Math.max(1, Number(item.cartonQty) || 1);
-    const unitsPerCarton = Math.max(1, Number(item.unitsPerCarton) || 1);
-    const totalUnits = cartonQty * unitsPerCarton;
-    const cartonCost = Math.max(0, Number(item.cartonCost) || 0);
-    const unitCost = totalUnits > 0 ? Number(((cartonCost * cartonQty) / totalUnits).toFixed(2)) : 0;
-    const sellingPrice = Number((unitCost * 1.25).toFixed(2));
+  return rawItems
+    .filter((item) => item && String(item.productName || '').trim().length > 0)
+    .map((item, idx) => {
+      const cartonQty = Math.max(1, Math.round(Number(item.cartonQty) || 1));
+      const unitsPerCarton = Math.max(1, Math.round(Number(item.unitsPerCarton) || 1));
+      const totalUnits = cartonQty * unitsPerCarton;
+      const cartonCost = Math.max(0, Number(item.cartonCost) || 0);
+      const unitCost =
+        totalUnits > 0 ? Number(((cartonCost * cartonQty) / totalUnits).toFixed(2)) : 0;
+      const sellingPrice = Number((unitCost * 1.25).toFixed(2));
 
-    return {
-      id: `scan-item-${Date.now()}-${idx}`,
-      productName: (item.productName || 'Produk Pembekal').trim(),
-      category: (item.category || 'Barangan Runcit').trim(),
-      cartonQty,
-      unitsPerCarton,
-      totalUnits,
-      unitLabel: (item.unitLabel || 'unit').trim(),
-      cartonCost: Number(cartonCost.toFixed(2)),
-      unitCost,
-      sellingPrice,
-      expiryDate: item.expiryDate && /^\d{4}-\d{2}-\d{2}$/.test(item.expiryDate) ? item.expiryDate : '',
-    };
-  });
+      return {
+        id: `scan-item-${Date.now()}-${idx}`,
+        productName: String(item.productName).trim(),
+        category: String(item.category || 'Barangan Runcit').trim(),
+        cartonQty,
+        unitsPerCarton,
+        totalUnits,
+        unitLabel: String(item.unitLabel || 'unit').trim(),
+        cartonCost: Number(cartonCost.toFixed(2)),
+        unitCost,
+        sellingPrice,
+        expiryDate:
+          item.expiryDate && /^\d{4}-\d{2}-\d{2}$/.test(item.expiryDate) ? item.expiryDate : '',
+      };
+    });
 }
 
-async function callGeminiGatekeeper(
+async function callGeminiModel(
+  model: string,
+  apiKey: string,
+  prompt: string,
   base64Clean: string,
   mimeType: string
 ): Promise<GeminiGatekeeperOutput | null> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
-
-  const prompt = `Anda ialah AI Gatekeeper & Pakar OCR Resit Pembekal untuk kedai runcit Malaysia (SnapStok AI v4).
-TUGAS 1 (AI GATEKEEPER - WAJIB):
-Periksa gambar ini dengan teliti:
-- Jika gambar BUKAN resit/invois/bil pembekal (contoh: dinding, lantai, muka/selfie, produk semata-mata, skrin kosong, pemandangan), set "isValidReceipt": false, "rejectionType": "non_receipt", dan berikan "rejectionReason" ringkas dalam Bahasa Melayu.
-- Jika gambar terlalu kabur, gelap, terpotong atau teks harga/item tidak boleh dibaca dengan jelas, set "isValidReceipt": false, "rejectionType": "blurry", dan berikan "rejectionReason" dalam Bahasa Melayu.
-
-TUGAS 2 (EKSTRAK RESIT + PENUKAR KARTON KE UNIT RUNCIT):
-Jika resit sah dan jelas, set "isValidReceipt": true, "rejectionType": "none", dan ekstrak:
-- supplierName (nama pembekal/pemborong)
-- receiptNo (nombor resit/invois)
-- receiptDate (format YYYY-MM-DD, jika tiada guna tarikh hari ini)
-- totalAmount (jumlah keseluruhan dalam RM)
-- items: senarai barangan dengan:
-  - productName (nama produk)
-  - category (Minuman / Makanan Segera / Barangan Dapur / Roti & Bakeri / Barangan Runcit / Penjagaan Diri)
-  - cartonQty (bilangan karton/kotak/ikat yang dibeli, lalai 1)
-  - unitsPerCarton (bilangan unit runcit dalam 1 karton, contoh: 24 untuk 1 ctn x 24, 12 untuk 1 doz, 48 untuk susu tin; jika beli unit tunggal set 1)
-  - unitLabel (kotak / tin / pek / botol / buku / unit)
-  - cartonCost (harga kos bagi 1 karton dalam RM)
-  - expiryDate (YYYY-MM-DD jika tercatat, jika tiada biarkan "")
-
-Pulangkan JSON SAH SAHAJA tanpa markdown.`;
-
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
     apiKey
   )}`;
 
@@ -111,7 +92,12 @@ Pulangkan JSON SAH SAHAJA tanpa markdown.`;
     }),
   });
 
-  if (!res.ok) return null;
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    console.error(`[SnapStok AI] Gemini ${model} HTTP ${res.status}:`, errText.slice(0, 300));
+    return null;
+  }
+
   const json = await res.json();
   const text: string | undefined = json?.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!text) return null;
@@ -120,82 +106,52 @@ Pulangkan JSON SAH SAHAJA tanpa markdown.`;
   return JSON.parse(cleaned) as GeminiGatekeeperOutput;
 }
 
-/**
- * Fallback pintar apabila pelayan sedang dalam mod pratonton (tanpa GEMINI_API_KEY).
- * Mengesan fail terlalu kecil/kabur atau nama fail ujian dinding/kabur untuk
- * memastikan AI Gatekeeper tetap berfungsi tanpa tolak kuota.
- */
-function runSmartFallbackAnalysis(
-  fileName: string,
-  byteLength: number
-): GeminiGatekeeperOutput {
-  const lower = (fileName || '').toLowerCase();
-
-  if (
-    lower.includes('dinding') ||
-    lower.includes('wall') ||
-    lower.includes('selfie') ||
-    lower.includes('kucing') ||
-    lower.includes('cat')
-  ) {
-    return {
-      isValidReceipt: false,
-      rejectionType: 'non_receipt',
-      rejectionReason:
-        'AI Gatekeeper mengesan gambar ini bukan resit atau invois pembekal. Sila tangkap gambar resit penuh di atas permukaan rata.',
-    };
-  }
-
-  if (lower.includes('kabur') || lower.includes('blur') || byteLength < 1500) {
-    return {
-      isValidReceipt: false,
-      rejectionType: 'blurry',
-      rejectionReason:
-        'Gambar terlalu kabur atau resolusi terlalu rendah untuk dibaca. Sila fokuskan kamera dengan pencahayaan yang cukup.',
-    };
+async function callGeminiGatekeeper(
+  base64Clean: string,
+  mimeType: string
+): Promise<{ output: GeminiGatekeeperOutput | null; errorCode?: 'missing_key' | 'api_failed' }> {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    console.error('[SnapStok AI] GEMINI_API_KEY is not configured in server environment.');
+    return { output: null, errorCode: 'missing_key' };
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  const exp90 = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const exp21 = new Date(Date.now() + 21 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const prompt = `Anda ialah AI Gatekeeper & Pakar OCR Resit/Invois Kedai Runcit Malaysia (SnapStok AI v4.1).
 
-  return {
-    isValidReceipt: true,
-    rejectionType: 'none',
-    supplierName: 'Syarikat Pemborong Utara Sdn Bhd',
-    receiptNo: `INV-${new Date().getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`,
-    receiptDate: today,
-    totalAmount: 196.8,
-    items: [
-      {
-        productName: '100PLUS Original 325ml (Tin)',
-        category: 'Minuman',
-        cartonQty: 2,
-        unitsPerCarton: 24,
-        unitLabel: 'tin',
-        cartonCost: 38.4,
-        expiryDate: exp90,
-      },
-      {
-        productName: 'Biskut Hup Seng Cream Crackers',
-        category: 'Barangan Runcit',
-        cartonQty: 1,
-        unitsPerCarton: 12,
-        unitLabel: 'pek',
-        cartonCost: 54.0,
-        expiryDate: exp21,
-      },
-      {
-        productName: 'Kicap Manis Kipas Udang 345ml',
-        category: 'Barangan Dapur',
-        cartonQty: 1,
-        unitsPerCarton: 12,
-        unitLabel: 'botol',
-        cartonCost: 66.0,
-        expiryDate: exp90,
-      },
-    ],
-  };
+TUGAS 1 (AI GATEKEEPER — WAJIB):
+Periksa gambar ini dengan teliti:
+- Jika gambar BUKAN resit, bil, atau invois pembelian barang (contoh: dinding, lantai, muka/selfie, gambar produk semata-mata, skrin kosong, pemandangan), set "isValidReceipt": false, "rejectionType": "non_receipt", dan berikan "rejectionReason" jelas dalam Bahasa Melayu.
+- Jika gambar terlalu kabur, gelap, terpotong atau nama barang/harga tidak dapat dibaca dengan yakin, set "isValidReceipt": false, "rejectionType": "blurry", dan berikan "rejectionReason" jelas dalam Bahasa Melayu.
+
+TUGAS 2 (EKSTRAK 100% ITEM SEBENAR DARI RESIT + PENUKAR KARTON KE UNIT RUNCIT):
+Jika resit sah dan boleh dibaca, set "isValidReceipt": true, "rejectionType": "none", dan ekstrak SEMUA baris barang SEBENAR yang tertera pada resit (JANGAN reka item yang tiada pada resit!):
+- supplierName: nama kedai/pembekal/pemborong seperti tercetak pada resit
+- receiptNo: nombor resit/invois/bil (jika tiada, guna "")
+- receiptDate: tarikh resit format YYYY-MM-DD (jika tiada, guna "${today}")
+- totalAmount: jumlah keseluruhan bayaran dalam RM (nombor)
+- items: tatasusunan semua barang pada resit, setiap satu mengandungi:
+  - productName: nama sebenar barang pada resit (bersihkan singkatan pelik jika jelas)
+  - category: pilih satu ("Minuman", "Makanan Segera", "Barangan Dapur", "Roti & Bakeri", "Penjagaan Diri", "Barangan Runcit")
+  - cartonQty: bilangan karton/kotak/unit borong yang dibeli (nombor bulat >= 1)
+  - unitsPerCarton: bilangan unit runcit di dalam 1 karton/ikat/dozen (contoh: jika tertulis "24x200ml", "CTN 24", "x24" -> 24; "DOZ" -> 12; jika beli unit runcit biasa -> 1)
+  - unitLabel: label unit runcit ("tin", "kotak", "pek", "botol", "buku", "biji", "unit")
+  - cartonCost: harga kos SEUNIT KARTON (atau harga seunit jika unitsPerCarton=1) dalam RM. Pastikan cartonQty * cartonCost bersamaan jumlah harga baris tersebut pada resit!
+  - expiryDate: format YYYY-MM-DD jika tercatat pada resit, jika tiada biarkan ""
+
+Pulangkan JSON SAH SAHAJA tanpa sebarang teks lain atau markdown.`;
+
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  for (const model of models) {
+    try {
+      const output = await callGeminiModel(model, apiKey, prompt, base64Clean, mimeType);
+      if (output) return { output };
+    } catch (err) {
+      console.error(`[SnapStok AI] Gemini ${model} parse/network error:`, err);
+    }
+  }
+
+  return { output: null, errorCode: 'api_failed' };
 }
 
 export async function analyzeReceiptWithGatekeeper(params: {
@@ -209,7 +165,6 @@ export async function analyzeReceiptWithGatekeeper(params: {
     ? params.imageBase64.split(',')[1]
     : params.imageBase64;
   const imageHash = sha256Base64(base64Clean);
-  const byteLength = Buffer.from(base64Clean, 'base64').length;
 
   // 1. Anti-Resit Berganda (Semak Hash Gambar dahulu — 0 kuota ditolak)
   if (params.existingHashes.includes(imageHash)) {
@@ -223,16 +178,18 @@ export async function analyzeReceiptWithGatekeeper(params: {
     };
   }
 
-  // 2. AI Gatekeeper + OCR (Gemini Vision jika tersedia, atau fallback pintar)
-  let parsed: GeminiGatekeeperOutput | null = null;
-  try {
-    parsed = await callGeminiGatekeeper(base64Clean, params.mimeType);
-  } catch {
-    parsed = null;
-  }
+  // 2. AI Gatekeeper + OCR Sebenar daripada Gambar Resit (TIADA lagi data rekaan palsu!)
+  const { output: parsed } = await callGeminiGatekeeper(base64Clean, params.mimeType);
 
   if (!parsed) {
-    parsed = runSmartFallbackAnalysis(params.fileName || '', byteLength);
+    return {
+      approved: false,
+      status: 'rejected_blurry',
+      reason:
+        'Enjin AI tidak dapat membaca gambar resit buat masa ini. Sila pastikan gambar jelas dan cuba sebentar lagi. Kuota imbasan anda TIDAK ditolak.',
+      quotaDeducted: false,
+      imageHash,
+    };
   }
 
   // 3. Jika ditolak oleh AI Gatekeeper (dinding / bukan resit / kabur) -> JANGAN tolak kuota!
@@ -250,10 +207,21 @@ export async function analyzeReceiptWithGatekeeper(params: {
     };
   }
 
+  const items = buildLineItems(parsed.items || []);
+  if (items.length === 0) {
+    return {
+      approved: false,
+      status: 'rejected_blurry',
+      reason:
+        'Resit dikesan tetapi tiada baris barang yang dapat dibaca dengan jelas. Sila tangkap gambar lebih dekat dan terang. Kuota imbasan anda TIDAK ditolak.',
+      quotaDeducted: false,
+      imageHash,
+    };
+  }
+
   const supplierName = (parsed.supplierName || 'Pembekal Runcit').trim();
   const receiptNo = (parsed.receiptNo || `RESIT-${Date.now().toString().slice(-5)}`).trim();
   const receiptDate = parsed.receiptDate || new Date().toISOString().slice(0, 10);
-  const items = buildLineItems(parsed.items || []);
   const computedTotal = items.reduce((sum, it) => sum + it.cartonCost * it.cartonQty, 0);
   const totalAmount = Number((Number(parsed.totalAmount) || computedTotal).toFixed(2));
 
@@ -279,7 +247,7 @@ export async function analyzeReceiptWithGatekeeper(params: {
   return {
     approved: true,
     status: 'approved',
-    reason: 'Resit sah disahkan oleh AI Gatekeeper & sedia ditukar ke unit runcit.',
+    reason: 'Resit sah dibaca sepenuhnya oleh AI & sedia dimasukkan ke stok runcit.',
     quotaDeducted: true,
     imageHash,
     receiptFingerprint,

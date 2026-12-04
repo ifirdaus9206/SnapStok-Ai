@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   CalendarClock,
+  FileSpreadsheet,
   Minus,
   PackagePlus,
   Plus,
@@ -12,11 +13,13 @@ import {
 } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
 import { formatDateMY, formatRM, getExpiryInfo } from '@/lib/utils';
+import { shareOrDownloadCsvForGoogleDrive } from '@/lib/google-export';
 
 type ExpiryFilter = 'all' | 'expired' | 'critical' | 'warning';
 
 export function InventoryExpiryView() {
-  const { inventory, addInventoryItem, updateInventoryItem, deleteInventoryItem } = useStore();
+  const { store, inventory, addInventoryItem, updateInventoryItem, deleteInventoryItem, showToast } =
+    useStore();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ExpiryFilter>('all');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -85,6 +88,51 @@ export function InventoryExpiryView() {
     setShowAddModal(false);
   };
 
+  const handleExportToGoogleDrive = async () => {
+    if (inventory.length === 0) {
+      showToast('Tiada stok untuk dieksport buat masa ini.', 'info');
+      return;
+    }
+    const headers = [
+      'Nama Produk',
+      'Kategori',
+      'Pembekal',
+      'Karton',
+      'Unit/Karton',
+      'Baki Unit',
+      'Label Unit',
+      'Kos Seunit (RM)',
+      'Harga Jual (RM)',
+      'Tarikh Luput',
+    ];
+    const rows = inventory.map((item) => [
+      item.productName,
+      item.category,
+      item.supplierName,
+      item.cartonQty,
+      item.unitsPerCarton,
+      item.totalUnits,
+      item.unitLabel,
+      item.unitCost.toFixed(2),
+      item.sellingPrice.toFixed(2),
+      item.expiryDate || '-',
+    ]);
+
+    const today = new Date().toISOString().slice(0, 10);
+    const mode = await shareOrDownloadCsvForGoogleDrive({
+      fileName: `SnapStok_Stok_${today}.csv`,
+      title: `Senarai Stok ${store?.storeName || 'Kedai Runcit'}`,
+      headers,
+      rows,
+    });
+    showToast(
+      mode === 'shared'
+        ? 'Pilih Google Drive atau Google Sheets pada telefon anda untuk simpan stok.'
+        : 'Fail CSV stok dimuat turun — sedia dibuka dalam Google Sheets / Drive anda.',
+      'success'
+    );
+  };
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -97,14 +145,24 @@ export function InventoryExpiryView() {
             Pantau baki unit runcit, kos seunit dan amaran barang hampir luput.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAddModal(true)}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition shrink-0"
-        >
-          <PackagePlus className="w-4 h-4" />
-          <span>Tambah Stok Manual</span>
-        </button>
+        <div className="flex flex-wrap gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleExportToGoogleDrive()}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>Google Drive / Sheets Saya</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAddModal(true)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition"
+          >
+            <PackagePlus className="w-4 h-4" />
+            <span>Tambah Stok</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter Pills + Search */}

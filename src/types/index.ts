@@ -113,3 +113,22 @@ export interface GatekeeperScanResponse {
     items: ScannedLineItem[];
   };
 }
+
+export interface PriceHikeAlert {
+  productName: string;
+  oldUnitCost: number;
+  newUnitCost: number;
+  percentIncrease: number;
+  suggestedSellingPrice: number;
+}
+
+export interface ScanImportSummary {
+  addedCount: number;
+  mergedCount: number;
+  totalUnitsAdded: number;
+  totalModal: number;
+  estRevenue: number;
+  estProfit: number;
+  priceAlerts: PriceHikeAlert[];
+}
+

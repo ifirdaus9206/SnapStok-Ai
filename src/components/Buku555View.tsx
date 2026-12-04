@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  FileSpreadsheet,
   MessageCircle,
   Plus,
   Search,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
 import { buildWhatsAppReminderUrl, formatDateMY, formatRM } from '@/lib/utils';
+import { shareOrDownloadCsvForGoogleDrive } from '@/lib/google-export';
 import { Buku555Entry } from '@/types';
 
 export function Buku555View() {
@@ -22,6 +24,7 @@ export function Buku555View() {
     recordBuku555Payment,
     markBuku555Reminded,
     deleteBuku555Entry,
+    showToast,
   } = useStore();
 
   const [search, setSearch] = useState('');
@@ -106,6 +109,46 @@ export function Buku555View() {
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
+  const handleExportBuku555 = async () => {
+    if (buku555.length === 0) {
+      showToast('Tiada rekod Buku 555 untuk dieksport.', 'info');
+      return;
+    }
+    const headers = [
+      'Nama Pelanggan',
+      'No Telefon',
+      'Catatan',
+      'Jumlah Hutang (RM)',
+      'Sudah Bayar (RM)',
+      'Baki (RM)',
+      'Status',
+      'Tarikh Janji Bayar',
+    ];
+    const rows = buku555.map((e) => [
+      e.customerName,
+      e.customerPhone,
+      e.notes,
+      e.totalAmount.toFixed(2),
+      e.paidAmount.toFixed(2),
+      Math.max(0, e.totalAmount - e.paidAmount).toFixed(2),
+      e.status === 'paid' ? 'Lunas' : e.status === 'partial' ? 'Separa' : 'Belum Bayar',
+      e.dueDate || '-',
+    ]);
+    const today = new Date().toISOString().slice(0, 10);
+    const mode = await shareOrDownloadCsvForGoogleDrive({
+      fileName: `SnapStok_Buku555_${today}.csv`,
+      title: `Rekod Buku 555 ${store?.storeName || 'Kedai Runcit'}`,
+      headers,
+      rows,
+    });
+    showToast(
+      mode === 'shared'
+        ? 'Pilih Google Drive atau Google Sheets pada telefon anda untuk simpan Buku 555.'
+        : 'Fail CSV Buku 555 dimuat turun — sedia dibuka dalam Google Sheets / Drive anda.',
+      'success'
+    );
+  };
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -118,14 +161,24 @@ export function Buku555View() {
             Catat hutang pelanggan dengan kemas dan hantar peringatan mesra melalui WhatsApp.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAddModal(true)}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Catat Hutang Baru</span>
-        </button>
+        <div className="flex flex-wrap gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleExportBuku555()}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>Google Drive / Sheets Saya</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAddModal(true)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Catat Hutang Baru</span>
+          </button>
+        </div>
       </div>
 
       {/* Summary Banner */}

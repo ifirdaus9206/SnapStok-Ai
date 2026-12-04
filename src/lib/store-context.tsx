@@ -5,8 +5,10 @@ import {
   Buku555Entry,
   InventoryItem,
   PlanTier,
+  PriceHikeAlert,
   ReceiptRecord,
   ScannedLineItem,
+  ScanImportSummary,
   StoreProfile,
 } from '@/types';
 import {
@@ -21,6 +23,7 @@ import {
 } from '@/lib/demo-data';
 
 const STORAGE_KEY = 'snapstok_ai_v4_state';
+const DEMO_CLEARED_KEY = 'snapstok_ai_v4_demo_cleared';
 
 interface PersistedState {
   store: StoreProfile | null;
@@ -50,7 +53,7 @@ interface StoreContextValue {
     imageHash: string;
     receiptFingerprint: string;
     items: ScannedLineItem[];
-  }) => void;
+  }) => ScanImportSummary;
   deductScanQuotaOnly: () => void;
   addInventoryItem: (item: Omit<InventoryItem, 'id' | 'updatedAt'>) => void;
   updateInventoryItem: (id: string, patch: Partial<InventoryItem>) => void;
@@ -70,6 +73,10 @@ interface StoreContextValue {
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
+
+function normalizeProductKey(name: string): string {
+  return name.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+}
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
@@ -97,10 +104,33 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as PersistedState;
-        setStore(parsed.store || null);
-        setInventory(Array.isArray(parsed.inventory) ? parsed.inventory : []);
-        setReceipts(Array.isArray(parsed.receipts) ? parsed.receipts : []);
-        setBuku555(Array.isArray(parsed.buku555) ? parsed.buku555 : []);
+        const alreadyCleared = localStorage.getItem(DEMO_CLEARED_KEY) === '1';
+        setStore(
+          parsed.store
+            ? { ...parsed.store, demoCleared: parsed.store.demoCleared || alreadyCleared }
+            : null
+        );
+        setInventory(
+          Array.isArray(parsed.inventory)
+            ? alreadyCleared
+              ? parsed.inventory.filter((i) => !i.isDemo)
+              : parsed.inventory
+            : []
+        );
+        setReceipts(
+          Array.isArray(parsed.receipts)
+            ? alreadyCleared
+              ? parsed.receipts.filter((r) => !r.isDemo)
+              : parsed.receipts
+            : []
+        );
+        setBuku555(
+          Array.isArray(parsed.buku555)
+            ? alreadyCleared
+              ? parsed.buku555.filter((b) => !b.isDemo)
+              : parsed.buku555
+            : []
+        );
       }
     } catch {
       // ignore storage errors
@@ -137,6 +167,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         store.planTier === 'free' ? undefined : store.subscriptionEndsAt,
         planParam
       );
+      try {
+        localStorage.setItem(DEMO_CLEARED_KEY, '1');
+      } catch {}
       setStore((prev) =>
         prev
           ? {
@@ -178,8 +211,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loginStore = (newStore: StoreProfile) => {
-    setStore(newStore);
-    if (!newStore.demoCleared && inventory.length === 0 && buku555.length === 0) {
+    let alreadyCleared = newStore.demoCleared;
+    try {
+      if (localStorage.getItem(DEMO_CLEARED_KEY) === '1') {
+        alreadyCleared = true;
+      }
+    } catch {}
+
+    setStore({ ...newStore, demoCleared: alreadyCleared });
+    if (!alreadyCleared && inventory.length === 0 && buku555.length === 0) {
       setInventory(getInitialDemoInventory());
       setReceipts(getInitialDemoReceipts());
       setBuku555(getInitialDemoBuku555());
@@ -211,7 +251,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     imageHash: string;
     receiptFingerprint: string;
     items: ScannedLineItem[];
-  }) => {
+  }): ScanImportSummary => {
     const now = new Date().toISOString();
     const receiptId = `rcpt-${Date.now()}`;
 
@@ -228,31 +268,100 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       isDemo: false,
     };
 
-    const newItems: InventoryItem[] = params.items.map((it, index) => ({
-      id: `inv-${Date.now()}-${index}`,
-      receiptId,
-      productName: it.productName,
-      category: it.category,
-      supplierName: params.supplierName,
-      cartonQty: it.cartonQty,
-      unitsPerCarton: it.unitsPerCarton,
-      totalUnits: it.totalUnits,
-      unitLabel: it.unitLabel,
-      cartonCost: it.cartonCost,
-      unitCost: it.unitCost,
-      sellingPrice: it.sellingPrice,
-      expiryDate: it.expiryDate,
-      lowStockThreshold: Math.max(5, Math.round(it.unitsPerCarton * 0.25)),
-      updatedAt: now,
-      isDemo: false,
-    }));
+    // Smart Stock Merge + AI Price Hike Detection
+    let addedCount = 0;
+    let mergedCount = 0;
+    let totalUnitsAdded = 0;
+    let totalModal = 0;
+    let estRevenue = 0;
+    const priceAlerts: PriceHikeAlert[] = [];
+
+    const nextInventory = [...inventory];
+
+    params.items.forEach((it, index) => {
+      totalUnitsAdded += it.totalUnits;
+      totalModal += it.unitCost * it.totalUnits;
+      estRevenue += it.sellingPrice * it.totalUnits;
+
+      const key = normalizeProductKey(it.productName);
+      const existingIdx = nextInventory.findIndex(
+        (existing) => !existing.isDemo && normalizeProductKey(existing.productName) === key
+      );
+
+      if (existingIdx !== -1) {
+        const existing = nextInventory[existingIdx];
+        mergedCount += 1;
+
+        if (existing.unitCost > 0 && it.unitCost > existing.unitCost) {
+          const pct = Number(
+            (((it.unitCost - existing.unitCost) / existing.unitCost) * 100).toFixed(1)
+          );
+          const suggested = Number((it.unitCost * 1.25).toFixed(2));
+          priceAlerts.push({
+            productName: it.productName,
+            oldUnitCost: existing.unitCost,
+            newUnitCost: it.unitCost,
+            percentIncrease: pct,
+            suggestedSellingPrice: suggested,
+          });
+        }
+
+        nextInventory[existingIdx] = {
+          ...existing,
+          receiptId,
+          supplierName: params.supplierName,
+          cartonQty: existing.cartonQty + it.cartonQty,
+          unitsPerCarton: it.unitsPerCarton,
+          totalUnits: existing.totalUnits + it.totalUnits,
+          cartonCost: it.cartonCost,
+          unitCost: it.unitCost,
+          sellingPrice: Math.max(existing.sellingPrice, it.sellingPrice),
+          expiryDate: it.expiryDate || existing.expiryDate,
+          updatedAt: now,
+        };
+      } else {
+        addedCount += 1;
+        nextInventory.unshift({
+          id: `inv-${Date.now()}-${index}`,
+          receiptId,
+          productName: it.productName,
+          category: it.category,
+          supplierName: params.supplierName,
+          cartonQty: it.cartonQty,
+          unitsPerCarton: it.unitsPerCarton,
+          totalUnits: it.totalUnits,
+          unitLabel: it.unitLabel,
+          cartonCost: it.cartonCost,
+          unitCost: it.unitCost,
+          sellingPrice: it.sellingPrice,
+          expiryDate: it.expiryDate,
+          lowStockThreshold: Math.max(5, Math.round(it.unitsPerCarton * 0.25)),
+          updatedAt: now,
+          isDemo: false,
+        });
+      }
+    });
 
     setReceipts((prev) => [newReceipt, ...prev]);
-    setInventory((prev) => [...newItems, ...prev]);
+    setInventory(nextInventory);
+
+    const estProfit = Math.max(0, Number((estRevenue - totalModal).toFixed(2)));
+    const summary: ScanImportSummary = {
+      addedCount,
+      mergedCount,
+      totalUnitsAdded,
+      totalModal: Number(totalModal.toFixed(2)),
+      estRevenue: Number(estRevenue.toFixed(2)),
+      estProfit,
+      priceAlerts,
+    };
+
     showToast(
-      `${newItems.length} item daripada ${params.supplierName} berjaya dimasukkan ke stok runcit!`,
+      `Berjaya! ${addedCount} barang baru + ${mergedCount} stok digabung (${totalUnitsAdded} unit) terus masuk ke Senarai Barang.`,
       'success'
     );
+
+    return summary;
   };
 
   const addInventoryItem = (item: Omit<InventoryItem, 'id' | 'updatedAt'>) => {
@@ -395,6 +504,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const clearDemoData = async () => {
+    try {
+      localStorage.setItem(DEMO_CLEARED_KEY, '1');
+    } catch {}
+
     if (store?.id) {
       await fetch('/api/demo/clear', {
         method: 'POST',
@@ -411,6 +524,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const activatePaidPlan = (planTier: Exclude<PlanTier, 'free'>) => {
+    try {
+      localStorage.setItem(DEMO_CLEARED_KEY, '1');
+    } catch {}
+
     setStore((prev) => {
       if (!prev) return prev;
       const renewal = computeRollingRenewal(

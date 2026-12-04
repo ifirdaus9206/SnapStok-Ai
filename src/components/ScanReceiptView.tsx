@@ -6,24 +6,75 @@ import {
   ArrowRight,
   Camera,
   CheckCircle2,
-  Cloud,
+  FileSpreadsheet,
+  FolderUp,
   Loader2,
   PackageCheck,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  TrendingUp,
   Upload,
 } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
-import { GatekeeperScanResponse, ScannedLineItem } from '@/types';
+import { GatekeeperScanResponse, ScannedLineItem, ScanImportSummary } from '@/types';
 import { formatRM } from '@/lib/utils';
+import {
+  shareOrDownloadCsvForGoogleDrive,
+  shareOrDownloadReceiptImage,
+} from '@/lib/google-export';
 
 interface ScanReceiptViewProps {
   onGoToInventory?: () => void;
 }
 
+/**
+ * Mampatkan gambar kamera telefon (4MB–12MB) ke ~180KB–300KB JPEG tajam (max 1400px)
+ * supaya laju dibaca Gemini Vision dan tidak pernah sangkut had 4.5MB Vercel.
+ */
+async function compressImageToJpeg(file: File): Promise<string> {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const MAX_SIDE = 1400;
+      let { width, height } = img;
+      if (width > MAX_SIDE || height > MAX_SIDE) {
+        if (width >= height) {
+          height = Math.round((height * MAX_SIDE) / width);
+          width = MAX_SIDE;
+        } else {
+          width = Math.round((width * MAX_SIDE) / height);
+          height = MAX_SIDE;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(rawDataUrl);
+        return;
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+      resolve(canvas.toDataURL('image/jpeg', 0.84));
+    };
+    img.onerror = () => resolve(rawDataUrl);
+    img.src = rawDataUrl;
+  });
+}
+
 export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
-  const { store, subscription, receipts, recordApprovedScan, deductScanQuotaOnly } = useStore();
+  const { store, subscription, receipts, recordApprovedScan, deductScanQuotaOnly, showToast } =
+    useStore();
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
@@ -31,6 +82,7 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState<GatekeeperScanResponse | null>(null);
   const [autoSavedItems, setAutoSavedItems] = useState<ScannedLineItem[]>([]);
+  const [importSummary, setImportSummary] = useState<ScanImportSummary | null>(null);
   const [autoSavedMeta, setAutoSavedMeta] = useState<{
     supplierName: string;
     receiptNo: string;
@@ -44,17 +96,12 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
     setScanResult(null);
     setAutoSavedItems([]);
     setAutoSavedMeta(null);
+    setImportSummary(null);
     setScanning(true);
 
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-
-      setPreviewUrl(dataUrl);
+      const compressedDataUrl = await compressImageToJpeg(file);
+      setPreviewUrl(compressedDataUrl);
 
       const res = await fetch('/api/scan-receipt', {
         method: 'POST',
@@ -62,8 +109,8 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
         body: JSON.stringify({
           storeId: store.id,
           storeName: store.storeName,
-          imageBase64: dataUrl,
-          mimeType: file.type || 'image/jpeg',
+          imageBase64: compressedDataUrl,
+          mimeType: 'image/jpeg',
           fileName: file.name,
           existingHashes: receipts.map((r) => r.imageHash),
           existingFingerprints: receipts.map((r) => r.receiptFingerprint),
@@ -75,7 +122,7 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
       const data = (await res.json()) as GatekeeperScanResponse;
       setScanResult(data);
 
-      // AUTO-MASUK TERUS KE SENARAI BARANG (1-Langkah Sahaja — Tak Perlu Isi Manual!)
+      // AUTO-MASUK TERUS KE SENARAI BARANG + GABUNG STOK + PENGESAN KENAIKAN HARGA
       if (data.approved && data.receipt) {
         if (data.quotaDeducted) {
           deductScanQuotaOnly();
@@ -83,7 +130,7 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
 
         const extractedItems = data.receipt.items || [];
         if (extractedItems.length > 0) {
-          recordApprovedScan({
+          const summary = recordApprovedScan({
             supplierName: data.receipt.supplierName,
             receiptNo: data.receipt.receiptNo,
             receiptDate: data.receipt.receiptDate,
@@ -92,6 +139,7 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
             receiptFingerprint: data.receiptFingerprint || `fp-${Date.now()}`,
             items: extractedItems,
           });
+          setImportSummary(summary);
         }
 
         setAutoSavedItems(extractedItems);
@@ -122,6 +170,65 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
     e.target.value = '';
   };
 
+  const handleSaveReceiptPhotoToCustomerDrive = async () => {
+    if (!previewUrl || !autoSavedMeta) return;
+    const safeNo = autoSavedMeta.receiptNo.replace(/[^a-zA-Z0-9-_]/g, '_') || 'resit';
+    const mode = await shareOrDownloadReceiptImage(
+      previewUrl,
+      `Resit_${autoSavedMeta.receiptDate}_${safeNo}.jpg`,
+      `Resit ${autoSavedMeta.supplierName}`
+    );
+    showToast(
+      mode === 'shared'
+        ? 'Pilih Google Drive pada menu kongsi telefon anda untuk simpan resit.'
+        : 'Gambar resit dimuat turun — sedia dimasukkan ke Google Drive anda.',
+      'info'
+    );
+  };
+
+  const handleExportReceiptCsvToCustomerSheets = async () => {
+    if (!autoSavedMeta || autoSavedItems.length === 0) return;
+    const headers = [
+      'Tarikh',
+      'Pembekal',
+      'No Resit',
+      'Nama Produk',
+      'Kategori',
+      'Karton',
+      'Unit/Karton',
+      'Jumlah Unit',
+      'Kos Seunit (RM)',
+      'Harga Jual (RM)',
+      'Tarikh Luput',
+    ];
+    const rows = autoSavedItems.map((it) => [
+      autoSavedMeta.receiptDate,
+      autoSavedMeta.supplierName,
+      autoSavedMeta.receiptNo,
+      it.productName,
+      it.category,
+      it.cartonQty,
+      it.unitsPerCarton,
+      it.totalUnits,
+      it.unitCost.toFixed(2),
+      it.sellingPrice.toFixed(2),
+      it.expiryDate || '-',
+    ]);
+
+    const mode = await shareOrDownloadCsvForGoogleDrive({
+      fileName: `SnapStok_Resit_${autoSavedMeta.receiptDate}.csv`,
+      title: `Senarai Barang Resit ${autoSavedMeta.supplierName}`,
+      headers,
+      rows,
+    });
+    showToast(
+      mode === 'shared'
+        ? 'Pilih Google Sheets / Google Drive pada menu kongsi anda.'
+        : 'Fail CSV dimuat turun — terus buka dalam Google Sheets / Drive anda.',
+      'success'
+    );
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Gatekeeper Assurance */}
@@ -132,8 +239,8 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
               AI Scan Resit Automatik (1-Klik Terus ke Stok)
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">
-              Tangkap gambar resit pembekal — semua barang terus ditukar ke unit runcit, masuk ke{' '}
-              <strong>Senarai Barang</strong> &amp; disandar ke awan secara automatik.
+              AI baca semua barang sebenar pada resit, tukar karton ke unit runcit, gabung stok
+              sedia ada &amp; kesan kenaikan harga pembekal secara automatik.
             </p>
           </div>
           <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-200 px-3.5 py-2 rounded-xl text-xs font-bold text-emerald-800 shrink-0">
@@ -158,10 +265,9 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
           <div className="flex items-start gap-2.5 bg-slate-50 rounded-xl p-3 border border-slate-100">
             <AlertOctagon className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
             <div>
-              <p className="font-bold text-slate-800">Anti-Resit Berganda</p>
+              <p className="font-bold text-slate-800">Anti-Resit Berganda &amp; Pengesan Harga</p>
               <p className="text-slate-500 mt-0.5">
-                Sistem mengesan gambar atau nombor resit yang sudah diimbas supaya stok tidak
-                berganda.
+                Sekat resit sama diimbas dua kali &amp; beri amaran jika pembekal naikkan harga kos.
               </p>
             </div>
           </div>
@@ -192,7 +298,7 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
             className="flex items-center justify-center gap-2.5 py-4 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md shadow-emerald-600/20 transition disabled:opacity-50"
           >
             {scanning ? <Loader2 className="w-5 h-5 animate-spin" /> : <Camera className="w-5 h-5" />}
-            <span>{scanning ? 'AI Sedang Baca & Masukkan ke Stok...' : 'Tangkap Gambar Resit'}</span>
+            <span>{scanning ? 'AI Sedang Baca Resit Sebenar...' : 'Tangkap Gambar Resit'}</span>
           </button>
 
           <button
@@ -225,7 +331,7 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
                   {scanResult.status === 'rejected_duplicate'
                     ? 'Resit Berganda Dikesan!'
                     : scanResult.status === 'rejected_blurry'
-                      ? 'Gambar Kabur — Ditolak AI Gatekeeper'
+                      ? 'Gambar Tidak Dapat Dibaca — Ditolak AI Gatekeeper'
                       : 'Bukan Resit — Ditolak AI Gatekeeper'}
                 </h3>
                 <span className="text-[11px] font-extrabold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full">
@@ -250,9 +356,9 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
         </div>
       )}
 
-      {/* Auto-Saved Confirmation Card (Items ALREADY added directly into Senarai Barang!) */}
+      {/* Auto-Saved Confirmation + AI Business Insight + Customer Google Drive/Sheets Buttons */}
       {scanResult?.approved && autoSavedMeta && (
-        <div className="bg-white rounded-2xl border-2 border-emerald-400 p-5 shadow-sm space-y-4">
+        <div className="bg-white rounded-2xl border-2 border-emerald-400 p-5 shadow-sm space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-100">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
@@ -264,13 +370,14 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
                 </h2>
                 <p className="text-xs text-slate-600 mt-0.5">
                   <strong>{autoSavedMeta.supplierName}</strong> • {autoSavedMeta.receiptNo} •{' '}
-                  {autoSavedMeta.receiptDate} • Jumlah{' '}
-                  <strong className="text-emerald-700">{formatRM(autoSavedMeta.totalAmount)}</strong>
+                  {autoSavedMeta.receiptDate}
                 </p>
-                <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 mt-1.5 bg-emerald-50 px-2.5 py-1 rounded-full">
-                  <Cloud className="w-3.5 h-3.5" />
-                  <span>Disimpan automatik ke Stok Kedai &amp; Sandaran Google Drive</span>
-                </p>
+                {importSummary && (
+                  <p className="text-[11px] font-semibold text-emerald-700 mt-1">
+                    {importSummary.addedCount} barang baru ditambah • {importSummary.mergedCount}{' '}
+                    stok sedia ada digabung ({importSummary.totalUnitsAdded} unit)
+                  </p>
+                )}
               </div>
             </div>
             {previewUrl && (
@@ -283,7 +390,49 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
             )}
           </div>
 
-          {/* Summary of Auto-Added Items */}
+          {/* AI Profit & Margin Insight for This Receipt */}
+          {importSummary && (
+            <div className="grid grid-cols-3 gap-2.5 text-center">
+              <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/70">
+                <p className="text-[11px] text-slate-500 font-semibold">Modal Resit</p>
+                <p className="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5">
+                  {formatRM(importSummary.totalModal)}
+                </p>
+              </div>
+              <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/70">
+                <p className="text-[11px] text-slate-500 font-semibold">Anggaran Jualan</p>
+                <p className="text-sm sm:text-base font-extrabold text-blue-700 mt-0.5">
+                  {formatRM(importSummary.estRevenue)}
+                </p>
+              </div>
+              <div className="bg-emerald-50 rounded-xl p-3 border border-emerald-200">
+                <p className="text-[11px] text-emerald-700 font-semibold">Anggaran Untung</p>
+                <p className="text-sm sm:text-base font-extrabold text-emerald-700 mt-0.5">
+                  +{formatRM(importSummary.estProfit)}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* AI Supplier Price Hike Alerts */}
+          {importSummary && importSummary.priceAlerts.length > 0 && (
+            <div className="rounded-xl bg-amber-50 border border-amber-300 p-4 space-y-2">
+              <div className="flex items-center gap-2 text-amber-900 font-extrabold text-xs">
+                <TrendingUp className="w-4 h-4 text-amber-600" />
+                <span>AMARAN AI: Pembekal Naikkan Harga Kos ({importSummary.priceAlerts.length} Produk)</span>
+              </div>
+              {importSummary.priceAlerts.map((alert) => (
+                <p key={alert.productName} className="text-xs text-amber-900">
+                  • <strong>{alert.productName}</strong>: Kos naik daripada{' '}
+                  {formatRM(alert.oldUnitCost)} ke <strong>{formatRM(alert.newUnitCost)}</strong> (+
+                  {alert.percentIncrease}%). Cadangan harga jual baharu:{' '}
+                  <strong className="text-emerald-800">{formatRM(alert.suggestedSellingPrice)}</strong>
+                </p>
+              ))}
+            </div>
+          )}
+
+          {/* Summary of Auto-Added Real Items */}
           <div className="space-y-2.5">
             {autoSavedItems.map((item) => (
               <div
@@ -293,7 +442,7 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
                 <div>
                   <p className="font-bold text-slate-900 text-sm">{item.productName}</p>
                   <p className="text-slate-500 mt-0.5">
-                    Penukar Karton: <strong>{item.cartonQty} karton &times; {item.unitsPerCarton}</strong> ={' '}
+                    Penukar Karton: <strong>{item.cartonQty} &times; {item.unitsPerCarton}</strong> ={' '}
                     <strong className="text-emerald-700">
                       {item.totalUnits} {item.unitLabel}
                     </strong>
@@ -314,7 +463,27 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
             ))}
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-3 pt-2">
+          {/* Customer-Owned Google Drive & Google Sheets 1-Click Save */}
+          <div className="grid sm:grid-cols-2 gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => void handleSaveReceiptPhotoToCustomerDrive()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition"
+            >
+              <FolderUp className="w-4 h-4 text-blue-600" />
+              <span>Simpan Gambar Resit ke Google Drive Saya</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportReceiptCsvToCustomerSheets()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+              <span>Hantar Senarai ke Google Sheets Saya</span>
+            </button>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-3 pt-1">
             {onGoToInventory && (
               <button
                 type="button"
