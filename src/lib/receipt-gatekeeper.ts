@@ -57,6 +57,18 @@ function buildLineItems(rawItems: GeminiRawItem[]): ScannedLineItem[] {
     });
 }
 
+function getGeminiEndpoint(model: string, apiKey: string): string {
+  // Sokong kedua-dua kunci Google Cloud Vertex AI Express (AQ....) DAN Google AI Studio (AIza...)
+  if (apiKey.startsWith('AQ.')) {
+    return `https://aiplatform.googleapis.com/v1/publishers/google/models/${model}:generateContent?key=${encodeURIComponent(
+      apiKey
+    )}`;
+  }
+  return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+    apiKey
+  )}`;
+}
+
 async function callGeminiModel(
   model: string,
   apiKey: string,
@@ -64,9 +76,7 @@ async function callGeminiModel(
   base64Clean: string,
   mimeType: string
 ): Promise<GeminiGatekeeperOutput | null> {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-    apiKey
-  )}`;
+  const endpoint = getGeminiEndpoint(model, apiKey);
 
   const res = await fetch(endpoint, {
     method: 'POST',
@@ -74,11 +84,12 @@ async function callGeminiModel(
     body: JSON.stringify({
       contents: [
         {
+          role: 'user',
           parts: [
             { text: prompt },
             {
-              inline_data: {
-                mime_type: mimeType || 'image/jpeg',
+              inlineData: {
+                mimeType: mimeType || 'image/jpeg',
                 data: base64Clean,
               },
             },
@@ -131,7 +142,7 @@ Jika resit sah dan boleh dibaca, set "isValidReceipt": true, "rejectionType": "n
 - receiptDate: tarikh resit format YYYY-MM-DD (jika tiada, guna "${today}")
 - totalAmount: jumlah keseluruhan bayaran dalam RM (nombor)
 - items: tatasusunan semua barang pada resit, setiap satu mengandungi:
-  - productName: nama sebenar barang pada resit (bersihkan singkatan pelik jika jelas)
+  - productName: nama sebenar barang pada resit
   - category: pilih satu ("Minuman", "Makanan Segera", "Barangan Dapur", "Roti & Bakeri", "Penjagaan Diri", "Barangan Runcit")
   - cartonQty: bilangan karton/kotak/unit borong yang dibeli (nombor bulat >= 1)
   - unitsPerCarton: bilangan unit runcit di dalam 1 karton/ikat/dozen (contoh: jika tertulis "24x200ml", "CTN 24", "x24" -> 24; "DOZ" -> 12; jika beli unit runcit biasa -> 1)
@@ -141,7 +152,7 @@ Jika resit sah dan boleh dibaca, set "isValidReceipt": true, "rejectionType": "n
 
 Pulangkan JSON SAH SAHAJA tanpa sebarang teks lain atau markdown.`;
 
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.0-flash-lite'];
   for (const model of models) {
     try {
       const output = await callGeminiModel(model, apiKey, prompt, base64Clean, mimeType);
@@ -178,7 +189,7 @@ export async function analyzeReceiptWithGatekeeper(params: {
     };
   }
 
-  // 2. AI Gatekeeper + OCR Sebenar daripada Gambar Resit (TIADA lagi data rekaan palsu!)
+  // 2. AI Gatekeeper + OCR Sebenar daripada Gambar Resit
   const { output: parsed } = await callGeminiGatekeeper(base64Clean, params.mimeType);
 
   if (!parsed) {
