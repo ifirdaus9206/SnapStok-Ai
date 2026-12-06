@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase-server';
 import { computeRollingRenewal } from '@/lib/plans';
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req.headers);
+    const rl = checkRateLimit(`login:${ip}`, 15, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `Terlalu banyak cubaan log masuk. Sila cuba semula dalam ${rl.retryAfterSec} saat.` },
+        { status: 429 }
+      );
+    }
+
     const body = await req.json();
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '').trim();

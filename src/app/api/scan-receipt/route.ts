@@ -2,9 +2,24 @@ import { NextRequest, NextResponse } from 'next/server';
 import { analyzeReceiptWithGatekeeper } from '@/lib/receipt-gatekeeper';
 import { getSupabaseAdmin } from '@/lib/supabase-server';
 import { forwardToGoogleSheets } from '@/lib/sheets-webhook';
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req.headers);
+    const rl = checkRateLimit(`scan:${ip}`, 20, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        {
+          approved: false,
+          status: 'rejected_blurry',
+          reason: `Had kekerapan imbasan dicapai. Sila tunggu ${rl.retryAfterSec} saat sebelum mencuba semula. Kuota imbasan anda TIDAK ditolak.`,
+          quotaDeducted: false,
+        },
+        { status: 429 }
+      );
+    }
+
     const body = await req.json();
     const {
       storeId,

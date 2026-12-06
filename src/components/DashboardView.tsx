@@ -1,16 +1,19 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   BookOpen,
   CalendarClock,
   Camera,
+  CheckCircle2,
+  Circle,
   Package,
   Receipt,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
 import { formatDateMY, formatRM, getExpiryInfo } from '@/lib/utils';
@@ -21,8 +24,20 @@ interface DashboardViewProps {
 }
 
 export function DashboardView({ onNavigate }: DashboardViewProps) {
-  const { store, subscription, inventory, receipts, buku555, hasDemoData, clearDemoData } =
-    useStore();
+  const {
+    store,
+    subscription,
+    inventory,
+    receipts,
+    buku555,
+    expiryThresholds,
+    onboardingDismissed,
+    dismissOnboarding,
+    hasDemoData,
+    clearDemoData,
+  } = useStore();
+
+  const [confirmClearDemo, setConfirmClearDemo] = useState(false);
 
   if (!store || !subscription) return null;
 
@@ -33,7 +48,11 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
   const totalUnits = inventory.reduce((sum, item) => sum + item.totalUnits, 0);
 
   const urgentExpiryItems = inventory.filter((item) => {
-    const info = getExpiryInfo(item.expiryDate);
+    const info = getExpiryInfo(
+      item.expiryDate,
+      expiryThresholds.criticalDays,
+      expiryThresholds.warningDays
+    );
     return info.status === 'expired' || info.status === 'critical' || info.status === 'warning';
   });
 
@@ -49,68 +68,165 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
   );
   const currentPlan = PLANS[store.planTier];
 
+  const hasRealReceipt = receipts.some((r) => !r.isDemo);
+  const hasRealStock = inventory.some((i) => !i.isDemo);
+  const hasRealBuku555 = buku555.some((b) => !b.isDemo);
+
   return (
     <div className="space-y-6">
       {/* Welcome Header & Quick Scan CTA */}
       <div className="bg-gradient-to-r from-emerald-700 to-emerald-600 rounded-2xl p-6 text-white shadow-lg shadow-emerald-700/15 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <p className="text-emerald-100 text-xs font-semibold uppercase tracking-wider">
-            {currentPlan.name} • Rolling 30 Hari
+            {currentPlan.name} • Kitaran 30 Hari
           </p>
           <h1 className="text-2xl font-extrabold mt-1">{store.storeName}</h1>
           <p className="text-emerald-100 text-sm mt-1">
             {subscription.status === 'active'
               ? `Aktif hingga ${formatDateMY(store.subscriptionEndsAt)} (${subscription.daysLeftInCycle} hari lagi)`
               : subscription.status === 'grace'
-                ? `Tempoh Ehsan: ${subscription.graceDaysLeft} hari lagi sebelum imbasan dijeda`
+                ? `Tempoh Ehsan 3 Hari: ${subscription.graceDaysLeft} hari lagi sebelum imbasan dijeda`
                 : 'Langganan tamat — sila perbaharui pelan FPX untuk sambung imbasan AI'}
           </p>
         </div>
         <button
           type="button"
           onClick={() => onNavigate('scan')}
-          className="inline-flex items-center justify-center gap-2 bg-white text-emerald-800 hover:bg-emerald-50 font-bold px-5 py-3 rounded-xl shadow-sm transition shrink-0"
+          className="min-h-[48px] inline-flex items-center justify-center gap-2 bg-white text-emerald-800 hover:bg-emerald-50 font-bold px-5 py-3 rounded-xl shadow-sm transition shrink-0"
         >
           <Camera className="w-5 h-5" />
           <span>Imbas Resit AI</span>
         </button>
       </div>
 
-      {/* Demo Data Banner (1-klik Kosongkan Data Demo) */}
-      {hasDemoData && (
-        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <Sparkles className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+      {/* Onboarding Checklist for New Users */}
+      {!onboardingDismissed && (
+        <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-sm">
+          <div className="flex items-start justify-between gap-3 mb-3">
             <div>
-              <p className="text-sm font-bold text-amber-900">
-                Data Contoh (Demo) Sedang Dipaparkan
-              </p>
-              <p className="text-xs text-amber-800 mt-0.5">
-                Anda boleh cuba semua fungsi terlebih dahulu, atau kosongkan data demo bila-bila
-                masa untuk mula guna data kedai sebenar.
+              <h2 className="text-sm font-extrabold text-slate-900">
+                Panduan Mula Pantas Kedai Anda
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Ikuti 3 langkah ringkas ini untuk mula mengurus kedai anda dengan SnapStok AI.
               </p>
             </div>
+            <button
+              type="button"
+              onClick={dismissOnboarding}
+              aria-label="Sembunyikan panduan mula pantas"
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void clearDemoData()}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition shrink-0"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Kosongkan Data Demo</span>
-          </button>
+          <div className="grid sm:grid-cols-3 gap-2.5 text-xs">
+            <button
+              type="button"
+              onClick={() => onNavigate('scan')}
+              className="min-h-[44px] text-left p-3 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200/80 flex items-center gap-2.5 transition"
+            >
+              {hasRealReceipt ? (
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+              ) : (
+                <Circle className="w-5 h-5 text-slate-400 shrink-0" />
+              )}
+              <div>
+                <p className="font-bold text-slate-900">1. Imbas Resit Pertama</p>
+                <p className="text-slate-600">Tangkap resit → auto masuk stok</p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('inventory')}
+              className="min-h-[44px] text-left p-3 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200/80 flex items-center gap-2.5 transition"
+            >
+              {hasRealStock ? (
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+              ) : (
+                <Circle className="w-5 h-5 text-slate-400 shrink-0" />
+              )}
+              <div>
+                <p className="font-bold text-slate-900">2. Semak Stok &amp; Luput</p>
+                <p className="text-slate-600">Laras hari amaran &amp; harga jual</p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('buku555')}
+              className="min-h-[44px] text-left p-3 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200/80 flex items-center gap-2.5 transition"
+            >
+              {hasRealBuku555 ? (
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+              ) : (
+                <Circle className="w-5 h-5 text-slate-400 shrink-0" />
+              )}
+              <div>
+                <p className="font-bold text-slate-900">3. Catat Buku 555</p>
+                <p className="text-slate-600">Rekod hutang &amp; WhatsApp 1-klik</p>
+              </div>
+            </button>
+          </div>
         </div>
       )}
 
-      {/* KPI Cards */}
+      {/* Demo Data Banner (with explicit confirmation so user never confuses real data) */}
+      {hasDemoData && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <Sparkles className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-bold text-amber-950">
+                Rekod Contoh (DEMO) Sedang Dipaparkan
+              </p>
+              <p className="text-xs text-amber-900 mt-0.5">
+                Hanya item berlabel <strong>DEMO</strong> akan dipadam apabila dikosongkan. Data
+                sebenar kedai anda tidak akan terjejas.
+              </p>
+            </div>
+          </div>
+          {!confirmClearDemo ? (
+            <button
+              type="button"
+              onClick={() => setConfirmClearDemo(true)}
+              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition shrink-0"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Kosongkan Data Demo</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmClearDemo(false);
+                  void clearDemoData();
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold"
+              >
+                Sahkan Padam DEMO
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmClearDemo(false)}
+                className="min-h-[44px] px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold"
+              >
+                Batal
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* KPI Cards (WCAG AA contrast) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm">
-          <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
+          <div className="flex items-center justify-between text-slate-600 text-xs font-semibold">
             <span>Nilai Kos Stok</span>
             <Package className="w-4 h-4 text-emerald-600" />
           </div>
           <p className="text-xl font-extrabold text-slate-900 mt-2">{formatRM(totalStockValue)}</p>
-          <p className="text-xs text-slate-500 mt-1">
+          <p className="text-xs text-slate-600 mt-1">
             {inventory.length} SKU • {totalUnits} unit runcit
           </p>
         </div>
@@ -118,49 +234,51 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
         <button
           type="button"
           onClick={() => onNavigate('inventory')}
-          className="text-left bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm hover:border-amber-300 transition"
+          className="text-left bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm hover:border-amber-400 transition"
         >
-          <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
-            <span>Tarikh Luput</span>
+          <div className="flex items-center justify-between text-slate-600 text-xs font-semibold">
+            <span>Pengesan Tarikh Luput</span>
             <CalendarClock className="w-4 h-4 text-amber-600" />
           </div>
-          <p className="text-xl font-extrabold text-amber-700 mt-2">
+          <p className="text-xl font-extrabold text-amber-800 mt-2">
             {urgentExpiryItems.length} Produk
           </p>
-          <p className="text-xs text-slate-500 mt-1">Perlu perhatian (&le; 30 hari)</p>
+          <p className="text-xs text-slate-600 mt-1">
+            Perlu perhatian (&le; {expiryThresholds.warningDays} hari)
+          </p>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate('buku555')}
-          className="text-left bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm hover:border-emerald-300 transition"
+          className="text-left bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm hover:border-emerald-400 transition"
         >
-          <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
+          <div className="flex items-center justify-between text-slate-600 text-xs font-semibold">
             <span>Baki Buku 555</span>
             <BookOpen className="w-4 h-4 text-blue-600" />
           </div>
           <p className="text-xl font-extrabold text-slate-900 mt-2">
             {formatRM(totalOutstandingBuku555)}
           </p>
-          <p className="text-xs text-slate-500 mt-1">{unpaidCount} pelanggan belum lunas</p>
+          <p className="text-xs text-slate-600 mt-1">{unpaidCount} pelanggan belum lunas</p>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate('billing')}
-          className="text-left bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm hover:border-emerald-300 transition"
+          className="text-left bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm hover:border-emerald-400 transition"
         >
-          <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
+          <div className="flex items-center justify-between text-slate-600 text-xs font-semibold">
             <span>Kuota Imbasan AI</span>
             <Receipt className="w-4 h-4 text-emerald-600" />
           </div>
           <p className="text-xl font-extrabold text-slate-900 mt-2">
             {store.scansUsed} / {store.scanQuotaLimit}
           </p>
-          <div className="w-full h-1.5 bg-slate-100 rounded-full mt-2 overflow-hidden">
+          <div className="w-full h-1.5 bg-slate-200 rounded-full mt-2 overflow-hidden">
             <div
               className={`h-full rounded-full ${
-                quotaPct >= 90 ? 'bg-red-500' : 'bg-emerald-500'
+                quotaPct >= 90 ? 'bg-red-600' : 'bg-emerald-600'
               }`}
               style={{ width: `${quotaPct}%` }}
             />
@@ -174,7 +292,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
         <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-sm">
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-bold text-slate-900 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-500" />
+              <AlertTriangle className="w-4 h-4 text-amber-600" />
               <span>Pengesan Tarikh Luput</span>
             </h2>
             <button
@@ -188,29 +306,33 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
           </div>
 
           {urgentExpiryItems.length === 0 ? (
-            <p className="text-sm text-slate-500 py-6 text-center">
+            <p className="text-sm text-slate-600 py-6 text-center">
               Semua stok anda masih selamat dan belum menghampiri tarikh luput.
             </p>
           ) : (
             <div className="space-y-3">
               {urgentExpiryItems.slice(0, 4).map((item) => {
-                const exp = getExpiryInfo(item.expiryDate);
+                const exp = getExpiryInfo(
+                  item.expiryDate,
+                  expiryThresholds.criticalDays,
+                  expiryThresholds.warningDays
+                );
                 const badgeClass =
                   exp.status === 'expired'
-                    ? 'bg-red-100 text-red-700'
+                    ? 'bg-red-100 text-red-800'
                     : exp.status === 'critical'
-                      ? 'bg-orange-100 text-orange-700'
-                      : 'bg-amber-100 text-amber-800';
+                      ? 'bg-orange-100 text-orange-800'
+                      : 'bg-amber-100 text-amber-900';
                 return (
                   <div
                     key={item.id}
-                    className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-100"
+                    className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/60"
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-slate-900 truncate">
                         {item.productName}
                       </p>
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-slate-600">
                         Baki {item.totalUnits} {item.unitLabel} • Luput {formatDateMY(item.expiryDate)}
                       </p>
                     </div>
@@ -244,7 +366,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
           </div>
 
           {receipts.length === 0 ? (
-            <p className="text-sm text-slate-500 py-6 text-center">
+            <p className="text-sm text-slate-600 py-6 text-center">
               Belum ada resit diimbas. Klik &ldquo;Imbas Resit AI&rdquo; untuk mula.
             </p>
           ) : (
@@ -252,17 +374,17 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
               {receipts.slice(0, 4).map((r) => (
                 <div
                   key={r.id}
-                  className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-100"
+                  className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/60"
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-slate-900 truncate">
                       {r.supplierName}
                     </p>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-slate-600">
                       {r.receiptNo} • {r.itemsCount} item • {formatDateMY(r.receiptDate)}
                     </p>
                   </div>
-                  <span className="text-sm font-bold text-emerald-700 shrink-0">
+                  <span className="text-sm font-bold text-emerald-800 shrink-0">
                     {formatRM(r.totalAmount)}
                   </span>
                 </div>

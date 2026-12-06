@@ -6,15 +6,15 @@ export const GRACE_DAYS = 3;
 export const PLANS: Record<PlanTier, PlanDefinition> = {
   free: {
     id: 'free',
-    name: 'Percubaan',
+    name: 'Pelan Percubaan',
     priceRm: 0,
     scanQuota: 15,
-    description: 'Sesuai untuk mencuba AI Scan Resit & Buku 555.',
+    description: '15 Kuota Imbasan AI percuma untuk 30 hari pertama.',
     features: [
-      '15 imbasan resit AI / 30 hari',
-      'AI Gatekeeper (gambar kabur tidak tolak kuota)',
+      '15 Kuota Imbasan AI (sah 30 hari dari pendaftaran)',
+      'AI Gatekeeper (gambar dinding/kabur: 0 kuota ditolak)',
       'Penukar Karton ke Unit Runcit automatik',
-      'Digital Buku 555 + WhatsApp 1-klik',
+      'Digital Buku 555 + peringatan WhatsApp 1-klik',
       'Pengesan Tarikh Luput stok',
     ],
   },
@@ -25,11 +25,11 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
     scanQuota: 150,
     description: 'Untuk kedai runcit & gerai harian yang aktif.',
     features: [
-      '150 imbasan resit AI / Rolling 30 hari',
-      'Auto-Reset kuota ke 0 setiap pembaharuan',
-      '3 hari tempoh ehsan selepas tamat langganan',
-      'Anti-Resit Berganda & Penukar Karton automatik',
-      'Digital Buku 555 tanpa had + WhatsApp 1-klik',
+      '150 Kuota Imbasan AI / kitaran 30 hari dari tarikh bayaran',
+      'Kuota ditetapkan semula ke 0 setiap kali pembaharuan',
+      '3 hari tempoh ehsan selepas tamat kitaran 30 hari',
+      'Anti-Resit Berganda & Pengesan Kenaikan Harga pembekal',
+      'Digital Buku 555 tanpa had + eksport Excel & PDF',
     ],
   },
   pro: {
@@ -40,11 +40,11 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
     badge: 'Paling Popular',
     description: 'Pilihan utama pasar mini & kedai serbaneka.',
     features: [
-      '500 imbasan resit AI / Rolling 30 hari',
-      'Auto-Reset kuota ke 0 setiap pembaharuan',
-      '3 hari tempoh ehsan tanpa gangguan data',
-      'Pengesan Tarikh Luput + amaran stok kritikal',
-      'Sandaran rekod automatik ke awan',
+      '500 Kuota Imbasan AI / kitaran 30 hari dari tarikh bayaran',
+      'Kuota ditetapkan semula ke 0 setiap kali pembaharuan',
+      '3 hari tempoh ehsan tanpa kehilangan data stok & hutang',
+      'Pengesan Tarikh Luput boleh laras + amaran stok kritikal',
+      'Eksport terus ke Google Drive, Google Sheets & PDF',
     ],
   },
   bisnes: {
@@ -54,11 +54,11 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
     scanQuota: 1500,
     description: 'Untuk pemborong kecil & kedai berbilang pembekal.',
     features: [
-      '1,500 imbasan resit AI / Rolling 30 hari',
-      'Auto-Reset kuota ke 0 setiap pembaharuan',
-      '3 hari tempoh ehsan + sokongan keutamaan',
+      '1,500 Kuota Imbasan AI / kitaran 30 hari dari tarikh bayaran',
+      'Kuota ditetapkan semula ke 0 setiap kali pembaharuan',
+      '3 hari tempoh ehsan + sokongan WhatsApp keutamaan',
       'Semua ciri AI Gatekeeper & Anti-Resit Berganda',
-      'Laporan penuh stok & Buku 555 tanpa had',
+      'Laporan penuh stok, resit FPX & Buku 555 tanpa had',
     ],
   },
 };
@@ -97,7 +97,7 @@ export function evaluateSubscription(store: StoreProfile, now = new Date()): Sub
     graceDaysLeft = 0;
   }
 
-  const quotaRemaining = Math.max(0, store.scanQuotaLimit - store.scansUsed);
+  const quotaRemaining = Math.max(0, store.scanQuotaLimit - Math.max(0, store.scansUsed));
   const canScan = status !== 'expired' && quotaRemaining > 0;
 
   return {
@@ -110,7 +110,10 @@ export function evaluateSubscription(store: StoreProfile, now = new Date()): Sub
 }
 
 /**
- * Kira tarikh tamat Rolling 30 Hari + 3 Hari Tempoh Ehsan + Auto-Reset Kuota ke 0
+ * Kira kitaran 30 hari dari tarikh pembayaran (atau sambung +30 hari jika pelan berbayar masih aktif)
+ * + 3 hari tempoh ehsan + tetapkan semula kuota imbasan ke 0.
+ * Dasar naik taraf pertengahan kitaran: kuota baharu ditetapkan semula ke 0 mengikut had pelan baharu
+ * (baki kuota pelan lama tidak dibawa ke hadapan).
  */
 export function computeRollingRenewal(
   currentEndsAtIso: string | undefined,
@@ -133,7 +136,7 @@ export function computeRollingRenewal(
     subscriptionEndsAt: subscriptionEndsAt.toISOString(),
     graceEndsAt: graceEndsAt.toISOString(),
     scanQuotaLimit: plan.scanQuota,
-    scansUsed: 0, // Auto-Reset Kuota ke 0
+    scansUsed: 0,
     quotaResetAt: now.toISOString(),
   };
 }

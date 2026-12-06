@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   FileSpreadsheet,
   FolderUp,
+  History,
   Loader2,
   PackageCheck,
   RefreshCw,
@@ -15,6 +16,7 @@ import {
   ShieldCheck,
   TrendingUp,
   Upload,
+  WifiOff,
 } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
 import { GatekeeperScanResponse, ScannedLineItem, ScanImportSummary } from '@/types';
@@ -25,13 +27,10 @@ import {
 } from '@/lib/google-export';
 
 interface ScanReceiptViewProps {
+  isOffline?: boolean;
   onGoToInventory?: () => void;
 }
 
-/**
- * Mampatkan gambar kamera telefon (4MB–12MB) ke ~180KB–300KB JPEG tajam (max 1400px)
- * supaya laju dibaca Gemini Vision dan tidak pernah sangkut had 4.5MB Vercel.
- */
 async function compressImageToJpeg(file: File): Promise<string> {
   const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -72,9 +71,18 @@ async function compressImageToJpeg(file: File): Promise<string> {
   });
 }
 
-export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
-  const { store, subscription, receipts, recordApprovedScan, deductScanQuotaOnly, showToast } =
-    useStore();
+export function ScanReceiptView({ isOffline = false, onGoToInventory }: ScanReceiptViewProps) {
+  const {
+    store,
+    subscription,
+    receipts,
+    scanFailureLogs,
+    recordApprovedScan,
+    deductScanQuotaOnly,
+    addScanFailureLog,
+    clearScanFailureLogs,
+    showToast,
+  } = useStore();
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
@@ -93,6 +101,19 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
   if (!store || !subscription) return null;
 
   const processFile = async (file: File) => {
+    if (isOffline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      const reason =
+        'Tiada sambungan internet dikesan. Sila sambung semula internet anda dan cuba imbas sekali lagi. Kuota imbasan anda TIDAK ditolak.';
+      setScanResult({
+        approved: false,
+        status: 'rejected_blurry',
+        reason,
+        quotaDeducted: false,
+      });
+      addScanFailureLog({ status: 'offline', reason, quotaDeducted: false });
+      return;
+    }
+
     setScanResult(null);
     setAutoSavedItems([]);
     setAutoSavedMeta(null);
@@ -122,7 +143,15 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
       const data = (await res.json()) as GatekeeperScanResponse;
       setScanResult(data);
 
-      // AUTO-MASUK TERUS KE SENARAI BARANG + GABUNG STOK + PENGESAN KENAIKAN HARGA
+      if (!data.approved) {
+        addScanFailureLog({
+          status: data.status,
+          reason: data.reason,
+          quotaDeducted: Boolean(data.quotaDeducted),
+        });
+        return;
+      }
+
       if (data.approved && data.receipt) {
         if (data.quotaDeducted) {
           deductScanQuotaOnly();
@@ -151,12 +180,15 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
         });
       }
     } catch {
+      const reason =
+        'Sambungan tergendala semasa menghantar gambar resit. Kuota imbasan anda TIDAK ditolak. Sila cuba semula.';
       setScanResult({
         approved: false,
         status: 'rejected_blurry',
-        reason: 'Sambungan tergendala semasa mengimbas resit. Kuota imbasan anda tidak ditolak.',
+        reason,
         quotaDeducted: false,
       });
+      addScanFailureLog({ status: 'network_error', reason, quotaDeducted: false });
     } finally {
       setScanning(false);
     }
@@ -229,6 +261,8 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
     );
   };
 
+  const disabledScan = scanning || !subscription.canScan || isOffline;
+
   return (
     <div className="space-y-6">
       {/* Header & Gatekeeper Assurance */}
@@ -236,44 +270,53 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-extrabold text-slate-900">
-              AI Scan Resit Automatik (1-Klik Terus ke Stok)
+              Imbas Resit AI Automatik (Terus ke Stok)
             </h1>
-            <p className="text-sm text-slate-500 mt-0.5">
-              AI baca semua barang sebenar pada resit, tukar karton ke unit runcit, gabung stok
-              sedia ada &amp; kesan kenaikan harga pembekal secara automatik.
+            <p className="text-sm text-slate-600 mt-0.5">
+              AI baca barang sebenar pada resit, tukar karton ke unit runcit, gabung stok sedia ada
+              &amp; kesan kenaikan harga pembekal secara automatik.
             </p>
           </div>
           <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-200 px-3.5 py-2 rounded-xl text-xs font-bold text-emerald-800 shrink-0">
             <ShieldCheck className="w-4 h-4 text-emerald-600" />
             <span>
-              Baki Kuota: {subscription.quotaRemaining} / {store.scanQuotaLimit}
+              Kuota Imbasan AI: {subscription.quotaRemaining} / {store.scanQuotaLimit}
             </span>
           </div>
         </div>
 
         <div className="mt-4 grid sm:grid-cols-2 gap-3 text-xs">
-          <div className="flex items-start gap-2.5 bg-slate-50 rounded-xl p-3 border border-slate-100">
+          <div className="flex items-start gap-2.5 bg-slate-50 rounded-xl p-3 border border-slate-200/60">
             <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
             <div>
               <p className="font-bold text-slate-800">AI Gatekeeper Perlindungan Kuota</p>
-              <p className="text-slate-500 mt-0.5">
+              <p className="text-slate-600 mt-0.5">
                 Gambar dinding, bukan resit, atau terlalu kabur ditolak automatik dengan{' '}
                 <strong>0 kuota ditolak</strong>.
               </p>
             </div>
           </div>
-          <div className="flex items-start gap-2.5 bg-slate-50 rounded-xl p-3 border border-slate-100">
+          <div className="flex items-start gap-2.5 bg-slate-50 rounded-xl p-3 border border-slate-200/60">
             <AlertOctagon className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
             <div>
               <p className="font-bold text-slate-800">Anti-Resit Berganda &amp; Pengesan Harga</p>
-              <p className="text-slate-500 mt-0.5">
+              <p className="text-slate-600 mt-0.5">
                 Sekat resit sama diimbas dua kali &amp; beri amaran jika pembekal naikkan harga kos.
               </p>
             </div>
           </div>
         </div>
 
-        {/* Capture / Upload Buttons */}
+        {isOffline && (
+          <div className="mt-4 rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 flex items-center gap-2.5 text-xs font-semibold text-amber-900">
+            <WifiOff className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              Anda sedang berada di luar talian. Sambungkan internet untuk mengimbas resit dengan
+              AI.
+            </span>
+          </div>
+        )}
+
         <input
           ref={cameraInputRef}
           type="file"
@@ -293,19 +336,19 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
         <div className="mt-5 grid sm:grid-cols-2 gap-3">
           <button
             type="button"
-            disabled={scanning || !subscription.canScan}
+            disabled={disabledScan}
             onClick={() => cameraInputRef.current?.click()}
-            className="flex items-center justify-center gap-2.5 py-4 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md shadow-emerald-600/20 transition disabled:opacity-50"
+            className="min-h-[52px] flex items-center justify-center gap-2.5 py-3.5 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md shadow-emerald-600/20 transition disabled:opacity-50"
           >
             {scanning ? <Loader2 className="w-5 h-5 animate-spin" /> : <Camera className="w-5 h-5" />}
-            <span>{scanning ? 'AI Sedang Baca Resit Sebenar...' : 'Tangkap Gambar Resit'}</span>
+            <span>{scanning ? 'AI Sedang Membaca Resit...' : 'Tangkap Gambar Resit'}</span>
           </button>
 
           <button
             type="button"
-            disabled={scanning || !subscription.canScan}
+            disabled={disabledScan}
             onClick={() => galleryInputRef.current?.click()}
-            className="flex items-center justify-center gap-2.5 py-4 px-5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm transition disabled:opacity-50"
+            className="min-h-[52px] flex items-center justify-center gap-2.5 py-3.5 px-5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm transition disabled:opacity-50"
           >
             <Upload className="w-5 h-5" />
             <span>Muat Naik dari Galeri</span>
@@ -313,14 +356,14 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
         </div>
 
         {!subscription.canScan && (
-          <p className="mt-3 text-xs text-red-600 font-semibold">
-            Imbasan AI dijeda buat sementara kerana kuota habis atau langganan telah melepasi
-            tempoh ehsan 3 hari. Sila perbaharui di menu Langganan.
+          <p className="mt-3 text-xs text-red-700 font-semibold">
+            Imbasan AI dijeda sementara kerana kuota habis atau langganan melepasi tempoh ehsan 3
+            hari. Sila perbaharui di tab Langganan.
           </p>
         )}
       </div>
 
-      {/* Gatekeeper / Anti-Duplicate Rejection Feedback (0 Kuota Ditolak!) */}
+      {/* Gatekeeper / Anti-Duplicate Rejection Feedback */}
       {scanResult && !scanResult.approved && (
         <div className="bg-red-50 border-2 border-red-200 rounded-2xl p-5 shadow-sm">
           <div className="flex items-start gap-3">
@@ -334,11 +377,11 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
                       ? 'Gambar Tidak Dapat Dibaca — Ditolak AI Gatekeeper'
                       : 'Bukan Resit — Ditolak AI Gatekeeper'}
                 </h3>
-                <span className="text-[11px] font-extrabold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full">
+                <span className="text-xs font-extrabold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full">
                   0 KUOTA DITOLAK
                 </span>
               </div>
-              <p className="text-sm text-red-800 mt-1.5 leading-relaxed">{scanResult.reason}</p>
+              <p className="text-sm text-red-900 mt-1.5 leading-relaxed">{scanResult.reason}</p>
               <button
                 type="button"
                 onClick={() => {
@@ -346,17 +389,17 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
                   setPreviewUrl('');
                   cameraInputRef.current?.click();
                 }}
-                className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition"
+                className="mt-4 min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Ambil Gambar Semula</span>
+                <RefreshCw className="w-4 h-4" />
+                <span>Cuba Tangkap Semula</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Auto-Saved Confirmation + AI Business Insight + Customer Google Drive/Sheets Buttons */}
+      {/* Auto-Saved Confirmation + AI Business Insight */}
       {scanResult?.approved && autoSavedMeta && (
         <div className="bg-white rounded-2xl border-2 border-emerald-400 p-5 shadow-sm space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-100">
@@ -373,8 +416,8 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
                   {autoSavedMeta.receiptDate}
                 </p>
                 {importSummary && (
-                  <p className="text-[11px] font-semibold text-emerald-700 mt-1">
-                    {importSummary.addedCount} barang baru ditambah • {importSummary.mergedCount}{' '}
+                  <p className="text-xs font-semibold text-emerald-700 mt-1">
+                    {importSummary.addedCount} barang baharu ditambah • {importSummary.mergedCount}{' '}
                     stok sedia ada digabung ({importSummary.totalUnitsAdded} unit)
                   </p>
                 )}
@@ -390,49 +433,50 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
             )}
           </div>
 
-          {/* AI Profit & Margin Insight for This Receipt */}
           {importSummary && (
             <div className="grid grid-cols-3 gap-2.5 text-center">
               <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/70">
-                <p className="text-[11px] text-slate-500 font-semibold">Modal Resit</p>
+                <p className="text-xs text-slate-600 font-semibold">Modal Resit</p>
                 <p className="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5">
                   {formatRM(importSummary.totalModal)}
                 </p>
               </div>
               <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/70">
-                <p className="text-[11px] text-slate-500 font-semibold">Anggaran Jualan</p>
+                <p className="text-xs text-slate-600 font-semibold">Anggaran Jualan</p>
                 <p className="text-sm sm:text-base font-extrabold text-blue-700 mt-0.5">
                   {formatRM(importSummary.estRevenue)}
                 </p>
               </div>
               <div className="bg-emerald-50 rounded-xl p-3 border border-emerald-200">
-                <p className="text-[11px] text-emerald-700 font-semibold">Anggaran Untung</p>
-                <p className="text-sm sm:text-base font-extrabold text-emerald-700 mt-0.5">
+                <p className="text-xs text-emerald-800 font-semibold">Anggaran Untung</p>
+                <p className="text-sm sm:text-base font-extrabold text-emerald-800 mt-0.5">
                   +{formatRM(importSummary.estProfit)}
                 </p>
               </div>
             </div>
           )}
 
-          {/* AI Supplier Price Hike Alerts */}
           {importSummary && importSummary.priceAlerts.length > 0 && (
             <div className="rounded-xl bg-amber-50 border border-amber-300 p-4 space-y-2">
-              <div className="flex items-center gap-2 text-amber-900 font-extrabold text-xs">
-                <TrendingUp className="w-4 h-4 text-amber-600" />
-                <span>AMARAN AI: Pembekal Naikkan Harga Kos ({importSummary.priceAlerts.length} Produk)</span>
+              <div className="flex items-center gap-2 text-amber-950 font-extrabold text-xs">
+                <TrendingUp className="w-4 h-4 text-amber-700" />
+                <span>
+                  AMARAN AI: Pembekal Naikkan Harga Kos ({importSummary.priceAlerts.length} Produk)
+                </span>
               </div>
               {importSummary.priceAlerts.map((alert) => (
-                <p key={alert.productName} className="text-xs text-amber-900">
+                <p key={alert.productName} className="text-xs text-amber-950">
                   • <strong>{alert.productName}</strong>: Kos naik daripada{' '}
                   {formatRM(alert.oldUnitCost)} ke <strong>{formatRM(alert.newUnitCost)}</strong> (+
                   {alert.percentIncrease}%). Cadangan harga jual baharu:{' '}
-                  <strong className="text-emerald-800">{formatRM(alert.suggestedSellingPrice)}</strong>
+                  <strong className="text-emerald-800">
+                    {formatRM(alert.suggestedSellingPrice)}
+                  </strong>
                 </p>
               ))}
             </div>
           )}
 
-          {/* Summary of Auto-Added Real Items */}
           <div className="space-y-2.5">
             {autoSavedItems.map((item) => (
               <div
@@ -441,9 +485,9 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
               >
                 <div>
                   <p className="font-bold text-slate-900 text-sm">{item.productName}</p>
-                  <p className="text-slate-500 mt-0.5">
+                  <p className="text-slate-600 mt-0.5">
                     Penukar Karton: <strong>{item.cartonQty} &times; {item.unitsPerCarton}</strong> ={' '}
-                    <strong className="text-emerald-700">
+                    <strong className="text-emerald-800">
                       {item.totalUnits} {item.unitLabel}
                     </strong>
                     {item.expiryDate ? ` • Luput: ${item.expiryDate}` : ''}
@@ -451,24 +495,23 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
                   <div className="text-right">
-                    <p className="text-[11px] text-slate-500">Kos Seunit</p>
+                    <p className="text-xs text-slate-600">Kos Seunit</p>
                     <p className="font-bold text-slate-900">{formatRM(item.unitCost)}</p>
                   </div>
                   <div className="text-right">
-                    <p className="text-[11px] text-slate-500">Harga Jual</p>
-                    <p className="font-extrabold text-emerald-700">{formatRM(item.sellingPrice)}</p>
+                    <p className="text-xs text-slate-600">Harga Jual</p>
+                    <p className="font-extrabold text-emerald-800">{formatRM(item.sellingPrice)}</p>
                   </div>
                 </div>
               </div>
             ))}
           </div>
 
-          {/* Customer-Owned Google Drive & Google Sheets 1-Click Save */}
           <div className="grid sm:grid-cols-2 gap-2.5 pt-1">
             <button
               type="button"
               onClick={() => void handleSaveReceiptPhotoToCustomerDrive()}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition"
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition"
             >
               <FolderUp className="w-4 h-4 text-blue-600" />
               <span>Simpan Gambar Resit ke Google Drive Saya</span>
@@ -476,7 +519,7 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
             <button
               type="button"
               onClick={() => void handleExportReceiptCsvToCustomerSheets()}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition"
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition"
             >
               <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
               <span>Hantar Senarai ke Google Sheets Saya</span>
@@ -488,21 +531,66 @@ export function ScanReceiptView({ onGoToInventory }: ScanReceiptViewProps) {
               <button
                 type="button"
                 onClick={onGoToInventory}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md shadow-emerald-600/20 transition"
+                className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md shadow-emerald-600/20 transition"
               >
                 <PackageCheck className="w-5 h-5" />
-                <span>Lihat di Senarai Barang (Stok &amp; Luput)</span>
+                <span>Lihat di Senarai Barang</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             )}
             <button
               type="button"
               onClick={() => cameraInputRef.current?.click()}
-              className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm transition"
+              className="min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm transition"
             >
               <Camera className="w-4 h-4" />
               <span>Imbas Resit Seterusnya</span>
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Log Kesilapan & Pemulihan Imbasan Gagal */}
+      {scanFailureLogs.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-sm space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+              <History className="w-4 h-4 text-slate-600" />
+              <span>Log Imbasan Ditolak / Gagal ({scanFailureLogs.length})</span>
+            </h2>
+            <button
+              type="button"
+              onClick={clearScanFailureLogs}
+              className="text-xs font-semibold text-slate-600 hover:text-red-700"
+            >
+              Padam Log
+            </button>
+          </div>
+          <div className="space-y-2">
+            {scanFailureLogs.slice(0, 5).map((log) => (
+              <div
+                key={log.id}
+                className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <p className="text-slate-800 font-semibold">{log.reason}</p>
+                  <p className="text-slate-600 mt-0.5">
+                    {new Date(log.timestamp).toLocaleString('ms-MY')} •{' '}
+                    <strong className="text-emerald-700">
+                      {log.quotaDeducted ? '1 kuota ditolak' : '0 kuota ditolak'}
+                    </strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={disabledScan}
+                  onClick={() => cameraInputRef.current?.click()}
+                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-bold shrink-0"
+                >
+                  Cuba Semula
+                </button>
+              </div>
+            ))}
           </div>
         </div>
       )}

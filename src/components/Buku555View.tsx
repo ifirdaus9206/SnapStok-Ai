@@ -3,17 +3,25 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Clock,
   FileSpreadsheet,
   MessageCircle,
   Plus,
+  Printer,
   Search,
+  ShieldCheck,
   Trash2,
   Wallet,
   X,
 } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
-import { buildWhatsAppReminderUrl, formatDateMY, formatRM } from '@/lib/utils';
-import { shareOrDownloadCsvForGoogleDrive } from '@/lib/google-export';
+import {
+  buildWhatsAppReminderUrl,
+  formatDateMY,
+  formatRM,
+  isValidMalaysiaPhone,
+} from '@/lib/utils';
+import { printReportAsPdf, shareOrDownloadCsvForGoogleDrive } from '@/lib/google-export';
 import { Buku555Entry } from '@/types';
 
 export function Buku555View() {
@@ -38,6 +46,7 @@ export function Buku555View() {
   const [notes, setNotes] = useState('');
   const [totalAmount, setTotalAmount] = useState('');
   const [dueDate, setDueDate] = useState('');
+  const [addError, setAddError] = useState('');
 
   // Payment modal state
   const [payAmount, setPayAmount] = useState('');
@@ -70,11 +79,26 @@ export function Buku555View() {
 
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setAddError('');
+    const amt = Number(totalAmount);
+    if (!customerName.trim()) {
+      setAddError('Sila masukkan nama pelanggan.');
+      return;
+    }
+    if (!isValidMalaysiaPhone(customerPhone)) {
+      setAddError('Sila masukkan nombor telefon Malaysia yang sah (contoh: 0123456789).');
+      return;
+    }
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setAddError('Jumlah hutang mestilah melebihi RM 0.00.');
+      return;
+    }
+
     addBuku555Entry({
       customerName,
       customerPhone,
       notes,
-      totalAmount: Number(totalAmount) || 0,
+      totalAmount: Number(amt.toFixed(2)),
       dueDate,
     });
     setCustomerName('');
@@ -89,14 +113,25 @@ export function Buku555View() {
     e.preventDefault();
     if (!payingEntry) return;
     const amt = Number(payAmount);
-    if (amt <= 0) return;
-    recordBuku555Payment(payingEntry.id, amt, payMethod, payNote);
+    if (!Number.isFinite(amt) || amt <= 0) return;
+    const remaining = Math.max(0, payingEntry.totalAmount - payingEntry.paidAmount);
+    if (amt > remaining) {
+      showToast(
+        `Bayaran melebihi baki — direkodkan penuh sebanyak ${formatRM(remaining)} (Lunas).`,
+        'info'
+      );
+    }
+    recordBuku555Payment(payingEntry.id, Math.min(amt, remaining), payMethod, payNote);
     setPayingEntry(null);
     setPayAmount('');
     setPayNote('');
   };
 
   const handleWhatsAppRemind = (entry: Buku555Entry) => {
+    if (!isValidMalaysiaPhone(entry.customerPhone)) {
+      showToast('Nombor telefon pelanggan tidak sah untuk pautan WhatsApp.', 'warning');
+      return;
+    }
     const balance = Math.max(0, entry.totalAmount - entry.paidAmount);
     const url = buildWhatsAppReminderUrl({
       phone: entry.customerPhone,
@@ -109,11 +144,7 @@ export function Buku555View() {
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  const handleExportBuku555 = async () => {
-    if (buku555.length === 0) {
-      showToast('Tiada rekod Buku 555 untuk dieksport.', 'info');
-      return;
-    }
+  const buildExportData = () => {
     const headers = [
       'Nama Pelanggan',
       'No Telefon',
@@ -134,6 +165,15 @@ export function Buku555View() {
       e.status === 'paid' ? 'Lunas' : e.status === 'partial' ? 'Separa' : 'Belum Bayar',
       e.dueDate || '-',
     ]);
+    return { headers, rows };
+  };
+
+  const handleExportBuku555 = async () => {
+    if (buku555.length === 0) {
+      showToast('Tiada rekod Buku 555 untuk dieksport.', 'info');
+      return;
+    }
+    const { headers, rows } = buildExportData();
     const today = new Date().toISOString().slice(0, 10);
     const mode = await shareOrDownloadCsvForGoogleDrive({
       fileName: `SnapStok_Buku555_${today}.csv`,
@@ -144,9 +184,28 @@ export function Buku555View() {
     showToast(
       mode === 'shared'
         ? 'Pilih Google Drive atau Google Sheets pada telefon anda untuk simpan Buku 555.'
-        : 'Fail CSV Buku 555 dimuat turun — sedia dibuka dalam Google Sheets / Drive anda.',
+        : 'Fail Excel/CSV Buku 555 dimuat turun — sedia dibuka dalam Google Sheets / Excel.',
       'success'
     );
+  };
+
+  const handlePrintPdf = () => {
+    if (buku555.length === 0) {
+      showToast('Tiada rekod Buku 555 untuk dicetak sebagai PDF.', 'info');
+      return;
+    }
+    const { headers, rows } = buildExportData();
+    const ok = printReportAsPdf({
+      title: `Laporan Digital Buku 555 — ${store?.storeName || 'Kedai Runcit'}`,
+      subtitle: `Dijana pada ${formatDateMY(new Date().toISOString())} • Belum Dikutip: ${formatRM(
+        summary.totalOwed
+      )} • Sudah Dikutip: ${formatRM(summary.totalCollected)}`,
+      headers,
+      rows,
+    });
+    if (!ok) {
+      showToast('Sila benarkan tetingkap pop-up untuk mencetak atau simpan PDF.', 'warning');
+    }
   };
 
   return (
@@ -157,7 +216,7 @@ export function Buku555View() {
           <h1 className="text-xl font-extrabold text-slate-900">
             Digital Buku 555 &amp; WhatsApp 1-Klik
           </h1>
-          <p className="text-sm text-slate-500">
+          <p className="text-sm text-slate-600">
             Catat hutang pelanggan dengan kemas dan hantar peringatan mesra melalui WhatsApp.
           </p>
         </div>
@@ -165,48 +224,81 @@ export function Buku555View() {
           <button
             type="button"
             onClick={() => void handleExportBuku555()}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition"
+            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition"
           >
             <FileSpreadsheet className="w-4 h-4" />
-            <span>Google Drive / Sheets Saya</span>
+            <span>Excel / Sheets</span>
           </button>
           <button
             type="button"
-            onClick={() => setShowAddModal(true)}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition"
+            onClick={handlePrintPdf}
+            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition"
+          >
+            <Printer className="w-4 h-4" />
+            <span>PDF</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAddError('');
+              setShowAddModal(true);
+            }}
+            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition"
           >
             <Plus className="w-4 h-4" />
-            <span>Catat Hutang Baru</span>
+            <span>Catat Hutang</span>
           </button>
         </div>
       </div>
 
-      {/* Summary Banner */}
+      {/* Color-blind Accessible Summary Cards (Icons + Labels + High Contrast) */}
       <div className="grid grid-cols-2 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm">
-          <p className="text-xs font-semibold text-slate-500">Jumlah Belum Dikutip</p>
-          <p className="text-2xl font-extrabold text-red-600 mt-1">
+        <div className="bg-white rounded-2xl border border-red-200/80 p-4 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-700">Jumlah Belum Dikutip</span>
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-800">
+              <Clock className="w-3 h-3" />
+              <span>Tunggakan</span>
+            </span>
+          </div>
+          <p className="text-2xl font-extrabold text-red-700 mt-2">
             {formatRM(summary.totalOwed)}
           </p>
         </div>
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm">
-          <p className="text-xs font-semibold text-slate-500">Jumlah Sudah Dikutip</p>
-          <p className="text-2xl font-extrabold text-emerald-700 mt-1">
+        <div className="bg-white rounded-2xl border border-emerald-200/80 p-4 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-700">Jumlah Sudah Dikutip</span>
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+              <CheckCircle2 className="w-3 h-3" />
+              <span>Lunas</span>
+            </span>
+          </div>
+          <p className="text-2xl font-extrabold text-emerald-800 mt-2">
             {formatRM(summary.totalCollected)}
           </p>
         </div>
       </div>
 
+      {/* PDPA Note */}
+      <div className="bg-slate-100/80 border border-slate-200 rounded-xl px-3.5 py-2.5 flex items-center gap-2 text-xs text-slate-700">
+        <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+        <span>
+          <strong>Notis PDPA:</strong> Nombor telefon pelanggan hanya digunakan untuk membuka
+          peringatan WhatsApp terus dari telefon anda.
+        </span>
+      </div>
+
       {/* Search + Filter */}
       <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm space-y-3">
         <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+          <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3.5" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nama pelanggan, no. telefon atau catatan..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            placeholder="Cari nama atau no. telefon..."
+            aria-label="Cari nama pelanggan atau nombor telefon"
+            className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
           />
         </div>
         <div className="flex gap-2 text-xs font-bold">
@@ -221,10 +313,10 @@ export function Buku555View() {
               key={tab.id}
               type="button"
               onClick={() => setStatusFilter(tab.id)}
-              className={`px-3.5 py-1.5 rounded-full transition ${
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-full transition ${
                 statusFilter === tab.id
                   ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
               {tab.label}
@@ -235,8 +327,17 @@ export function Buku555View() {
 
       {/* Ledger List */}
       {filtered.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center text-slate-500 text-sm">
-          Tiada rekod Buku 555 ditemui.
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center space-y-1.5">
+          <p className="text-sm font-bold text-slate-800">
+            {statusFilter === 'unpaid'
+              ? 'Tiada hutang tertunggak buat masa ini.'
+              : statusFilter === 'paid'
+                ? 'Belum ada rekod yang sudah lunas.'
+                : 'Tiada rekod Buku 555 ditemui.'}
+          </p>
+          <p className="text-xs text-slate-600">
+            Klik &ldquo;Catat Hutang&rdquo; untuk menambah rekod pelanggan baharu.
+          </p>
         </div>
       ) : (
         <div className="space-y-3">
@@ -254,45 +355,47 @@ export function Buku555View() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="font-bold text-slate-900">{entry.customerName}</h3>
                       <span
-                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                        className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
                           isPaid
-                            ? 'bg-emerald-100 text-emerald-700'
+                            ? 'bg-emerald-100 text-emerald-800'
                             : entry.status === 'partial'
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-red-100 text-red-700'
+                              ? 'bg-amber-100 text-amber-900'
+                              : 'bg-red-100 text-red-800'
                         }`}
                       >
-                        {isPaid ? 'Lunas' : entry.status === 'partial' ? 'Bayar Separa' : 'Belum Bayar'}
+                        {isPaid
+                          ? '✓ Lunas'
+                          : entry.status === 'partial'
+                            ? '◷ Bayar Separa'
+                            : '• Belum Bayar'}
                       </span>
                       {entry.isDemo && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
                           DEMO
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-slate-500 mt-0.5">
+                    <p className="text-xs text-slate-600 mt-0.5">
                       {entry.customerPhone}
                       {entry.dueDate ? ` • Janji bayar: ${formatDateMY(entry.dueDate)}` : ''}
                     </p>
                     {entry.notes && (
-                      <p className="text-xs text-slate-600 mt-1.5 bg-slate-50 px-2.5 py-1.5 rounded-lg inline-block">
+                      <p className="text-xs text-slate-700 mt-1.5 bg-slate-50 px-2.5 py-1.5 rounded-lg inline-block">
                         {entry.notes}
                       </p>
                     )}
                   </div>
 
                   <div className="text-right shrink-0">
-                    <p className="text-xs text-slate-500">Baki</p>
+                    <p className="text-xs text-slate-600">Baki</p>
                     <p
                       className={`text-lg font-extrabold ${
-                        isPaid ? 'text-emerald-600' : 'text-red-600'
+                        isPaid ? 'text-emerald-700' : 'text-red-700'
                       }`}
                     >
                       {formatRM(balance)}
                     </p>
-                    <p className="text-[11px] text-slate-400">
-                      Jumlah {formatRM(entry.totalAmount)}
-                    </p>
+                    <p className="text-xs text-slate-600">Jumlah {formatRM(entry.totalAmount)}</p>
                   </div>
                 </div>
 
@@ -304,7 +407,7 @@ export function Buku555View() {
                         <button
                           type="button"
                           onClick={() => handleWhatsAppRemind(entry)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold shadow-xs transition"
+                          className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1f9d55] hover:bg-[#198748] text-white text-xs font-bold shadow-xs transition"
                         >
                           <MessageCircle className="w-4 h-4" />
                           <span>WhatsApp 1-Klik</span>
@@ -315,15 +418,15 @@ export function Buku555View() {
                             setPayingEntry(entry);
                             setPayAmount(balance.toFixed(2));
                           }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition"
+                          className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition"
                         >
-                          <Wallet className="w-3.5 h-3.5" />
+                          <Wallet className="w-4 h-4" />
                           <span>Terima Bayaran</span>
                         </button>
                       </>
                     )}
                     {isPaid && (
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800">
                         <CheckCircle2 className="w-4 h-4" />
                         <span>Hutang telah selesai dibayar</span>
                       </span>
@@ -333,8 +436,8 @@ export function Buku555View() {
                   <button
                     type="button"
                     onClick={() => deleteBuku555Entry(entry.id)}
-                    className="p-2 text-slate-400 hover:text-red-600 rounded-lg"
-                    title="Padam rekod"
+                    aria-label={`Padam rekod ${entry.customerName}`}
+                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -350,18 +453,24 @@ export function Buku555View() {
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-extrabold text-slate-900">Catat Buku 555 Baru</h2>
+              <h2 className="text-lg font-extrabold text-slate-900">Catat Buku 555 Baharu</h2>
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
+                aria-label="Tutup"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
+            {addError && (
+              <div className="mb-3 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-semibold">
+                {addError}
+              </div>
+            )}
             <form onSubmit={handleAddSubmit} className="space-y-3 text-sm">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Nama Pelanggan
                 </label>
                 <input
@@ -370,11 +479,11 @@ export function Buku555View() {
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   placeholder="Contoh: Pak Abu Taman Melati"
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   No. WhatsApp Pelanggan
                 </label>
                 <input
@@ -383,12 +492,12 @@ export function Buku555View() {
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
                   placeholder="0123456789"
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Jumlah Hutang (RM)
                   </label>
                   <input
@@ -399,23 +508,23 @@ export function Buku555View() {
                     value={totalAmount}
                     onChange={(e) => setTotalAmount(e.target.value)}
                     placeholder="45.50"
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Tarikh Janji Bayar
                   </label>
                   <input
                     type="date"
                     value={dueDate}
                     onChange={(e) => setDueDate(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Senarai Barang / Catatan
                 </label>
                 <textarea
@@ -423,12 +532,12 @@ export function Buku555View() {
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="Contoh: Beras 5kg, telur 1 papan, minyak masak"
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
                 />
               </div>
               <button
                 type="submit"
-                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold mt-2 transition"
+                className="w-full min-h-[48px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold mt-2 transition"
               >
                 Simpan Rekod Hutang
               </button>
@@ -446,21 +555,22 @@ export function Buku555View() {
               <button
                 type="button"
                 onClick={() => setPayingEntry(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
+                aria-label="Tutup"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-xs text-slate-500 mb-4">
+            <p className="text-xs text-slate-600 mb-4">
               Pelanggan: <strong className="text-slate-900">{payingEntry.customerName}</strong> •
               Baki semasa:{' '}
-              <strong className="text-red-600">
+              <strong className="text-red-700">
                 {formatRM(Math.max(0, payingEntry.totalAmount - payingEntry.paidAmount))}
               </strong>
             </p>
             <form onSubmit={handlePaymentSubmit} className="space-y-3 text-sm">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Jumlah Bayaran (RM)
                 </label>
                 <input
@@ -470,17 +580,17 @@ export function Buku555View() {
                   required
                   value={payAmount}
                   onChange={(e) => setPayAmount(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 font-bold"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 font-bold"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Kaedah Bayaran
                 </label>
                 <select
                   value={payMethod}
                   onChange={(e) => setPayMethod(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white"
                 >
                   <option>Tunai</option>
                   <option>DuitNow QR</option>
@@ -488,7 +598,7 @@ export function Buku555View() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Catatan (Pilihan)
                 </label>
                 <input
@@ -496,12 +606,12 @@ export function Buku555View() {
                   value={payNote}
                   onChange={(e) => setPayNote(e.target.value)}
                   placeholder="Contoh: Bayar separuh dahulu"
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200"
                 />
               </div>
               <button
                 type="submit"
-                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold mt-2 transition"
+                className="w-full min-h-[48px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold mt-2 transition"
               >
                 Sahkan Bayaran
               </button>

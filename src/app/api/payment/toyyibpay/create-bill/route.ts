@@ -1,10 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createToyyibPayBill } from '@/lib/toyyibpay';
 import { getSupabaseAdmin } from '@/lib/supabase-server';
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 import { PlanTier } from '@/types';
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req.headers);
+    const rl = checkRateLimit(`pay:${ip}`, 6, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `Sila tunggu ${rl.retryAfterSec} saat sebelum memulakan bil FPX baharu bagi mengelakkan bayaran berganda.` },
+        { status: 429 }
+      );
+    }
+
     const body = await req.json();
     const planTier = body.planTier as Exclude<PlanTier, 'free'>;
 

@@ -1,6 +1,6 @@
 export function formatRM(amount: number): string {
   const safe = Number.isFinite(amount) ? amount : 0;
-  return `RM ${safe.toLocaleString('ms-MY', {
+  return `RM ${safe.toLocaleString('en-MY', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
@@ -23,6 +23,25 @@ export function normalizeMalaysiaPhone(phone: string): string {
   if (digits.startsWith('60')) return digits;
   if (digits.startsWith('0')) return `6${digits}`;
   return `60${digits}`;
+}
+
+export function isValidMalaysiaPhone(phone: string): boolean {
+  const norm = normalizeMalaysiaPhone(phone);
+  return /^601[0-9]{8,9}$/.test(norm) || /^60[3-9][0-9]{7,8}$/.test(norm);
+}
+
+export function maskEmail(email: string): string {
+  const trimmed = (email || '').trim();
+  const [user, domain] = trimmed.split('@');
+  if (!user || !domain) return trimmed || '—';
+  const visible = user.slice(0, Math.min(3, user.length));
+  return `${visible}***@${domain}`;
+}
+
+export function maskPhone(phone: string): string {
+  const digits = (phone || '').replace(/\D/g, '');
+  if (digits.length < 6) return phone || '—';
+  return `${digits.slice(0, 3)}****${digits.slice(-3)}`;
 }
 
 export function buildWhatsAppReminderUrl(params: {
@@ -56,7 +75,11 @@ export interface ExpiryInfo {
   label: string;
 }
 
-export function getExpiryInfo(expiryDate: string | undefined): ExpiryInfo {
+export function getExpiryInfo(
+  expiryDate: string | undefined,
+  criticalDays = 7,
+  warningDays = 30
+): ExpiryInfo {
   if (!expiryDate) {
     return { status: 'none', daysLeft: null, label: 'Tiada tarikh' };
   }
@@ -68,6 +91,8 @@ export function getExpiryInfo(expiryDate: string | undefined): ExpiryInfo {
   }
   exp.setHours(0, 0, 0, 0);
 
+  const safeCritical = Math.max(1, criticalDays);
+  const safeWarning = Math.max(safeCritical + 1, warningDays);
   const diffDays = Math.round((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
 
   if (diffDays < 0) {
@@ -80,10 +105,10 @@ export function getExpiryInfo(expiryDate: string | undefined): ExpiryInfo {
   if (diffDays === 0) {
     return { status: 'critical', daysLeft: 0, label: 'Luput hari ini!' };
   }
-  if (diffDays <= 7) {
+  if (diffDays <= safeCritical) {
     return { status: 'critical', daysLeft: diffDays, label: `Kritikal (${diffDays} hari lagi)` };
   }
-  if (diffDays <= 30) {
+  if (diffDays <= safeWarning) {
     return { status: 'warning', daysLeft: diffDays, label: `Amaran (${diffDays} hari lagi)` };
   }
   return { status: 'safe', daysLeft: diffDays, label: `Selamat (${diffDays} hari)` };

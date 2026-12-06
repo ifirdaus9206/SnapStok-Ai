@@ -1,12 +1,15 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Buku555Entry,
+  ExpiryThresholds,
   InventoryItem,
+  PaymentHistoryRecord,
   PlanTier,
   PriceHikeAlert,
   ReceiptRecord,
+  ScanFailureLog,
   ScannedLineItem,
   ScanImportSummary,
   StoreProfile,
@@ -14,6 +17,7 @@ import {
 import {
   computeRollingRenewal,
   evaluateSubscription,
+  PLANS,
   SubscriptionEvaluation,
 } from '@/lib/plans';
 import {
@@ -24,12 +28,17 @@ import {
 
 const STORAGE_KEY = 'snapstok_ai_v4_state';
 const DEMO_CLEARED_KEY = 'snapstok_ai_v4_demo_cleared';
+const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000; // 30 minit log keluar automatik
 
 interface PersistedState {
   store: StoreProfile | null;
   inventory: InventoryItem[];
   receipts: ReceiptRecord[];
   buku555: Buku555Entry[];
+  paymentHistory?: PaymentHistoryRecord[];
+  scanFailureLogs?: ScanFailureLog[];
+  expiryThresholds?: ExpiryThresholds;
+  onboardingDismissed?: boolean;
 }
 
 interface StoreContextValue {
@@ -39,12 +48,16 @@ interface StoreContextValue {
   inventory: InventoryItem[];
   receipts: ReceiptRecord[];
   buku555: Buku555Entry[];
+  paymentHistory: PaymentHistoryRecord[];
+  scanFailureLogs: ScanFailureLog[];
+  expiryThresholds: ExpiryThresholds;
+  onboardingDismissed: boolean;
   hasDemoData: boolean;
   toast: { type: 'success' | 'info' | 'warning'; message: string } | null;
   clearToast: () => void;
   showToast: (message: string, type?: 'success' | 'info' | 'warning') => void;
   loginStore: (store: StoreProfile) => void;
-  logoutStore: () => void;
+  logoutStore: (reason?: string) => void;
   recordApprovedScan: (params: {
     supplierName: string;
     receiptNo: string;
@@ -55,9 +68,13 @@ interface StoreContextValue {
     items: ScannedLineItem[];
   }) => ScanImportSummary;
   deductScanQuotaOnly: () => void;
+  addScanFailureLog: (log: Omit<ScanFailureLog, 'id' | 'timestamp'>) => void;
+  clearScanFailureLogs: () => void;
   addInventoryItem: (item: Omit<InventoryItem, 'id' | 'updatedAt'>) => void;
   updateInventoryItem: (id: string, patch: Partial<InventoryItem>) => void;
   deleteInventoryItem: (id: string) => void;
+  setExpiryThresholds: (next: ExpiryThresholds) => void;
+  dismissOnboarding: () => void;
   addBuku555Entry: (entry: {
     customerName: string;
     customerPhone: string;
@@ -69,7 +86,10 @@ interface StoreContextValue {
   markBuku555Reminded: (entryId: string) => void;
   deleteBuku555Entry: (entryId: string) => void;
   clearDemoData: () => Promise<void>;
-  activatePaidPlan: (planTier: Exclude<PlanTier, 'free'>) => void;
+  activatePaidPlan: (
+    planTier: Exclude<PlanTier, 'free'>,
+    meta?: { orderId?: string; billCode?: string }
+  ) => void;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
@@ -84,9 +104,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
   const [buku555, setBuku555] = useState<Buku555Entry[]>([]);
+  const [paymentHistory, setPaymentHistory] = useState<PaymentHistoryRecord[]>([]);
+  const [scanFailureLogs, setScanFailureLogs] = useState<ScanFailureLog[]>([]);
+  const [expiryThresholds, setExpiryThresholdsState] = useState<ExpiryThresholds>({
+    criticalDays: 7,
+    warningDays: 30,
+  });
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'info' | 'warning'; message: string } | null>(
     null
   );
+
+  const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = (message: string, type: 'success' | 'info' | 'warning' = 'success') => {
     setToast({ type, message });
@@ -131,6 +160,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               : parsed.buku555
             : []
         );
+        setPaymentHistory(Array.isArray(parsed.paymentHistory) ? parsed.paymentHistory : []);
+        setScanFailureLogs(Array.isArray(parsed.scanFailureLogs) ? parsed.scanFailureLogs : []);
+        if (parsed.expiryThresholds) {
+          setExpiryThresholdsState({
+            criticalDays: Math.max(1, Number(parsed.expiryThresholds.criticalDays) || 7),
+            warningDays: Math.max(2, Number(parsed.expiryThresholds.warningDays) || 30),
+          });
+        }
+        setOnboardingDismissed(Boolean(parsed.onboardingDismissed));
       }
     } catch {
       // ignore storage errors
@@ -143,26 +181,73 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!hydrated) return;
     try {
-      const state: PersistedState = { store, inventory, receipts, buku555 };
+      const state: PersistedState = {
+        store,
+        inventory,
+        receipts,
+        buku555,
+        paymentHistory,
+        scanFailureLogs,
+        expiryThresholds,
+        onboardingDismissed,
+      };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
       // ignore storage errors
     }
-  }, [hydrated, store, inventory, receipts, buku555]);
+  }, [
+    hydrated,
+    store,
+    inventory,
+    receipts,
+    buku555,
+    paymentHistory,
+    scanFailureLogs,
+    expiryThresholds,
+    onboardingDismissed,
+  ]);
 
-  // Handle ToyyibPay FPX Return URL (auto-activate Rolling 30d + 3d grace + reset quota to 0 + clear demo)
+  // Pengurusan Sesi: Log keluar automatik selepas 30 minit tidak aktif
+  useEffect(() => {
+    if (!store) return;
+
+    const resetTimer = () => {
+      if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
+      inactivityTimerRef.current = setTimeout(() => {
+        setStore(null);
+        showToast(
+          'Sesi tamat tempoh automatik selepas 30 minit tidak aktif demi keselamatan akaun anda.',
+          'info'
+        );
+      }, INACTIVITY_TIMEOUT_MS);
+    };
+
+    const events: (keyof WindowEventMap)[] = ['pointerdown', 'keydown', 'scroll', 'touchstart'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    resetTimer();
+
+    return () => {
+      if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [store]);
+
+  // Handle ToyyibPay FPX Return URL
   useEffect(() => {
     if (!hydrated || !store) return;
     const params = new URLSearchParams(window.location.search);
     const paymentStatus = params.get('payment_status');
     const statusId = params.get('status_id');
     const planParam = params.get('plan') as Exclude<PlanTier, 'free'> | null;
+    const orderId = params.get('order_id') || `FPX-${Date.now()}`;
+    const billCode = params.get('billcode') || `BILL-${Date.now().toString().slice(-6)}`;
 
     if (
       (paymentStatus === 'success' || statusId === '1') &&
       planParam &&
       ['asas', 'pro', 'bisnes'].includes(planParam)
     ) {
+      const plan = PLANS[planParam];
       const renewal = computeRollingRenewal(
         store.planTier === 'free' ? undefined : store.subscriptionEndsAt,
         planParam
@@ -182,17 +267,29 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setInventory((prev) => prev.filter((item) => !item.isDemo));
       setReceipts((prev) => prev.filter((r) => !r.isDemo));
       setBuku555((prev) => prev.filter((b) => !b.isDemo));
+      setPaymentHistory((prev) => [
+        {
+          id: `payhist-${Date.now()}`,
+          orderId,
+          billCode,
+          planTier: planParam,
+          planName: plan.name,
+          amountRm: plan.priceRm,
+          status: 'paid',
+          paidAt: new Date().toISOString(),
+          cycleEndsAt: renewal.subscriptionEndsAt,
+        },
+        ...prev,
+      ]);
 
       showToast(
-        `Pembayaran FPX berjaya! Pelan Rolling 30 Hari aktif, kuota direset ke 0 & data demo telah dikosongkan.`,
+        `Pembayaran FPX berjaya! ${plan.name} aktif 30 hari, kuota ditetapkan semula ke 0 & rekod DEMO sahaja dikosongkan.`,
         'success'
       );
 
-      // Bersihkan parameter URL
-      const cleanUrl = window.location.pathname;
-      window.history.replaceState({}, '', cleanUrl);
+      window.history.replaceState({}, '', window.location.pathname);
     } else if (statusId === '3') {
-      showToast('Pembayaran FPX tidak berjaya atau dibatalkan. Anda boleh cuba semula.', 'warning');
+      showToast('Pembayaran FPX tidak berjaya atau dibatalkan di bank. Tiada perubahan pada pelan anda.', 'warning');
       window.history.replaceState({}, '', window.location.pathname);
     }
   }, [hydrated, store]);
@@ -227,9 +324,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     showToast(`Selamat datang ke ${newStore.storeName}!`, 'success');
   };
 
-  const logoutStore = () => {
+  const logoutStore = (reason?: string) => {
     setStore(null);
-    showToast('Anda telah log keluar daripada akaun kedai.', 'info');
+    showToast(reason || 'Anda telah log keluar daripada akaun kedai.', 'info');
   };
 
   const deductScanQuotaOnly = () => {
@@ -237,11 +334,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       prev
         ? {
             ...prev,
-            scansUsed: prev.scansUsed + 1,
+            scansUsed: Math.min(prev.scanQuotaLimit, prev.scansUsed + 1),
           }
         : prev
     );
   };
+
+  const addScanFailureLog = (log: Omit<ScanFailureLog, 'id' | 'timestamp'>) => {
+    setScanFailureLogs((prev) => [
+      {
+        ...log,
+        id: `slog-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+      },
+      ...prev.slice(0, 9),
+    ]);
+  };
+
+  const clearScanFailureLogs = () => setScanFailureLogs([]);
 
   const recordApprovedScan = (params: {
     supplierName: string;
@@ -268,7 +378,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       isDemo: false,
     };
 
-    // Smart Stock Merge + AI Price Hike Detection
     let addedCount = 0;
     let mergedCount = 0;
     let totalUnitsAdded = 0;
@@ -357,7 +466,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
 
     showToast(
-      `Berjaya! ${addedCount} barang baru + ${mergedCount} stok digabung (${totalUnitsAdded} unit) terus masuk ke Senarai Barang.`,
+      `Berjaya! ${addedCount} barang baharu + ${mergedCount} stok digabung (${totalUnitsAdded} unit) terus masuk ke Senarai Barang.`,
       'success'
     );
 
@@ -388,6 +497,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     showToast('Item stok telah dipadam.', 'info');
   };
 
+  const setExpiryThresholds = (next: ExpiryThresholds) => {
+    const criticalDays = Math.max(1, Math.min(90, Math.round(next.criticalDays) || 7));
+    const warningDays = Math.max(criticalDays + 1, Math.min(365, Math.round(next.warningDays) || 30));
+    setExpiryThresholdsState({ criticalDays, warningDays });
+    showToast(`Tetapan amaran tarikh luput dikemas kini (Kritikal ≤ ${criticalDays} hari, Amaran ≤ ${warningDays} hari).`, 'success');
+  };
+
   const addBuku555Entry = (entry: {
     customerName: string;
     customerPhone: string;
@@ -412,7 +528,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setBuku555((prev) => [newEntry, ...prev]);
     showToast(`Rekod Buku 555 untuk ${newEntry.customerName} disimpan.`, 'success');
 
-    // Sync senyap ke Google Sheets Webhook (jika aktif di pelayan)
     void fetch('/api/sync-sheets', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -520,31 +635,51 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setReceipts((prev) => prev.filter((r) => !r.isDemo));
     setBuku555((prev) => prev.filter((b) => !b.isDemo));
     setStore((prev) => (prev ? { ...prev, demoCleared: true } : prev));
-    showToast('Semua data demo telah dikosongkan. Akaun anda kini 100% data sebenar.', 'success');
+    showToast('Hanya rekod berlabel DEMO telah dikosongkan. Semua data sebenar anda kekal selamat.', 'success');
   };
 
-  const activatePaidPlan = (planTier: Exclude<PlanTier, 'free'>) => {
+  const activatePaidPlan = (
+    planTier: Exclude<PlanTier, 'free'>,
+    meta?: { orderId?: string; billCode?: string }
+  ) => {
     try {
       localStorage.setItem(DEMO_CLEARED_KEY, '1');
     } catch {}
 
-    setStore((prev) => {
-      if (!prev) return prev;
-      const renewal = computeRollingRenewal(
-        prev.planTier === 'free' ? undefined : prev.subscriptionEndsAt,
-        planTier
-      );
-      return {
-        ...prev,
-        ...renewal,
-        demoCleared: true,
-      };
-    });
+    const plan = PLANS[planTier];
+    const renewal = computeRollingRenewal(
+      store?.planTier === 'free' ? undefined : store?.subscriptionEndsAt,
+      planTier
+    );
+
+    setStore((prev) =>
+      prev
+        ? {
+            ...prev,
+            ...renewal,
+            demoCleared: true,
+          }
+        : prev
+    );
     setInventory((prev) => prev.filter((item) => !item.isDemo));
     setReceipts((prev) => prev.filter((r) => !r.isDemo));
     setBuku555((prev) => prev.filter((b) => !b.isDemo));
+    setPaymentHistory((prev) => [
+      {
+        id: `payhist-${Date.now()}`,
+        orderId: meta?.orderId || `SSV4-${planTier.toUpperCase()}-${Date.now()}`,
+        billCode: meta?.billCode || `FPX${Date.now().toString().slice(-6)}`,
+        planTier,
+        planName: plan.name,
+        amountRm: plan.priceRm,
+        status: 'paid',
+        paidAt: new Date().toISOString(),
+        cycleEndsAt: renewal.subscriptionEndsAt,
+      },
+      ...prev,
+    ]);
     showToast(
-      'Langganan Rolling 30 Hari + 3 Hari Tempoh Ehsan diaktifkan! Kuota direset ke 0 & data demo dikosongkan.',
+      `${plan.name} (kitaran 30 hari + 3 hari tempoh ehsan) diaktifkan! Kuota ditetapkan semula ke 0 & rekod DEMO sahaja dikosongkan.`,
       'success'
     );
   };
@@ -558,6 +693,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         inventory,
         receipts,
         buku555,
+        paymentHistory,
+        scanFailureLogs,
+        expiryThresholds,
+        onboardingDismissed,
         hasDemoData,
         toast,
         clearToast: () => setToast(null),
@@ -566,9 +705,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         logoutStore,
         recordApprovedScan,
         deductScanQuotaOnly,
+        addScanFailureLog,
+        clearScanFailureLogs,
         addInventoryItem,
         updateInventoryItem,
         deleteInventoryItem,
+        setExpiryThresholds,
+        dismissOnboarding: () => setOnboardingDismissed(true),
         addBuku555Entry,
         recordBuku555Payment,
         markBuku555Reminded,

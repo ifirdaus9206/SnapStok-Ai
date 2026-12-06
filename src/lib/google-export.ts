@@ -112,3 +112,67 @@ export async function shareOrDownloadReceiptImage(
   URL.revokeObjectURL(url);
   return 'downloaded';
 }
+
+function escapeHtml(str: unknown): string {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function printReportAsPdf(params: {
+  title: string;
+  subtitle: string;
+  headers: string[];
+  rows: (string | number)[][];
+  footerNote?: string;
+}): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window.open('', '_blank', 'width=900,height=700');
+  if (!win) return false;
+
+  const html = `<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(params.title)}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; padding: 28px; }
+    h1 { font-size: 20px; margin: 0 0 4px; color: #065f46; }
+    .sub { font-size: 12px; color: #475569; margin-bottom: 18px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+    th { background: #ecfdf5; color: #065f46; font-weight: 700; }
+    tr:nth-child(even) td { background: #f8fafc; }
+    .foot { margin-top: 18px; font-size: 11px; color: #64748b; }
+    @media print { body { padding: 0; } }
+  </style>
+</head>
+<body>
+  <h1>${escapeHtml(params.title)}</h1>
+  <div class="sub">${escapeHtml(params.subtitle)}</div>
+  <table>
+    <thead><tr>${params.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>
+    <tbody>
+      ${params.rows
+        .map(
+          (row) =>
+            `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`
+        )
+        .join('')}
+    </tbody>
+  </table>
+  <div class="foot">${escapeHtml(
+    params.footerNote || 'Dijana oleh SnapStok AI v4 — Simpan sebagai PDF melalui dialog cetak.'
+  )}</div>
+  <script>window.onload = function(){ window.print(); };</script>
+</body>
+</html>`;
+
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  return true;
+}
+

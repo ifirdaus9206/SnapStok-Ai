@@ -132,3 +132,29 @@ export interface ScanImportSummary {
   priceAlerts: PriceHikeAlert[];
 }
 
+export interface PaymentHistoryRecord {
+  id: string;
+  orderId: string;
+  billCode: string;
+  planTier: PlanTier;
+  planName: string;
+  amountRm: number;
+  status: 'paid' | 'failed' | 'pending';
+  paidAt: string;
+  cycleEndsAt: string;
+}
+
+export interface ScanFailureLog {
+  id: string;
+  timestamp: string;
+  status: string;
+  reason: string;
+  quotaDeducted: boolean;
+}
+
+export interface ExpiryThresholds {
+  criticalDays: number;
+  warningDays: number;
+}
+
+
