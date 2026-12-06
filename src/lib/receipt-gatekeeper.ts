@@ -35,6 +35,52 @@ export function sha256Base64(base64Data: string): string {
   return crypto.createHash('sha256').update(clean).digest('hex');
 }
 
+function normalizeFlexibleDate(raw?: string): string {
+  if (!raw) return '';
+  const s = String(raw).trim();
+  if (!s) return '';
+
+  // Already YYYY-MM-DD
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+
+  // YYYY/MM/DD or YYYY.MM.DD
+  const ymd = s.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/);
+  if (ymd) {
+    const [, y, m, d] = ymd;
+    const mi = Number(m);
+    const di = Number(d);
+    if (mi >= 1 && mi <= 12 && di >= 1 && di <= 31) {
+      return `${y}-${String(mi).padStart(2, '0')}-${String(di).padStart(2, '0')}`;
+    }
+  }
+
+  // DD-MM-YYYY or DD-MM-YY or DD.MM.YY or DD/MM/YY
+  const dmy = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+  if (dmy) {
+    const [, d, m, yRaw] = dmy;
+    const di = Number(d);
+    const mi = Number(m);
+    const y = yRaw.length === 2 ? `20${yRaw}` : yRaw;
+    if (mi >= 1 && mi <= 12 && di >= 1 && di <= 31) {
+      return `${y}-${String(mi).padStart(2, '0')}-${String(di).padStart(2, '0')}`;
+    }
+  }
+
+  // Month & Year only: MM/YYYY or MM/YY -> last day of that month
+  const my = s.match(/^(\d{1,2})[./-](\d{2,4})$/);
+  if (my) {
+    const [, m, yRaw] = my;
+    const mi = Number(m);
+    const yi = Number(yRaw.length === 2 ? `20${yRaw}` : yRaw);
+    if (mi >= 1 && mi <= 12 && yi >= 2000 && yi <= 2099) {
+      const lastDay = new Date(yi, mi, 0).getDate();
+      return `${yi}-${String(mi).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+    }
+  }
+
+  return '';
+}
+
 function buildLineItems(rawItems: GeminiRawItem[]): ScannedLineItem[] {
   return rawItems
     .filter((item) => item && String(item.productName || '').trim().length > 0)
@@ -59,8 +105,7 @@ function buildLineItems(rawItems: GeminiRawItem[]): ScannedLineItem[] {
         cartonCost: Number(cartonCost.toFixed(2)),
         unitCost,
         sellingPrice,
-        expiryDate:
-          item.expiryDate && /^\d{4}-\d{2}-\d{2}$/.test(item.expiryDate) ? item.expiryDate : '',
+        expiryDate: normalizeFlexibleDate(item.expiryDate),
       };
     });
 }
@@ -181,7 +226,7 @@ Jika "isReadableProductList": true, ekstrak SEMUA baris barang SEBENAR yang tert
   - unitsPerCarton: bilangan unit dalam 1 karton (jika "24x", "CTN 24" -> 24; jika "12x", "DOZ" -> 12; jika sudah ditulis unit terus seperti "20 PAKET", "30 BOTOL", "50 PAPAN", "40 TIN" -> set cartonQty = angka tersebut dan unitsPerCarton = 1)
   - unitLabel: pilih satu ("unit", "pek", "kotak", "tin", "botol", "bungkus", "buku", "biji", "papan")
   - cartonCost: harga kos bagi 1 karton/unit dalam RM; jika dokumen tiada harga, set 0
-  - expiryDate: YYYY-MM-DD jika ada, jika tiada ""
+  - expiryDate: SANGAT PENTING! Jika terdapat lajur "Date" / "Tarikh" / "EXP" / "Luput" / "Best Before" pada baris item tersebut (cth: pada Nota Penghantaran seperti "09-01-18", "09-2-28", "03.06.27", "EXP 12/2027", "03 JUN 2027"), WAJIB ekstrak dan tukar ke format "YYYY-MM-DD" (abaikan tarikh pengeluaran "MFG"/"PRD"; jika hanya bulan & tahun seperti "06/27", guna hari terakhir bulan "2027-06-30"; jika tiada tarikh pada baris itu, biarkan "")
 
 Pulangkan JSON SAH SAHAJA tanpa markdown.`;
 

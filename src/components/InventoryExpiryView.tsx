@@ -3,6 +3,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
+  Bell,
   CalendarClock,
   Edit3,
   FileSpreadsheet,
@@ -14,6 +16,7 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
@@ -26,9 +29,18 @@ import {
   UNIT_OPTIONS,
 } from '@/lib/pricing';
 import { printReportAsPdf, shareOrDownloadCsvForGoogleDrive } from '@/lib/google-export';
+import { ExpiryPackageModal } from '@/components/ExpiryPackageModal';
+import { CsvImportModal } from '@/components/CsvImportModal';
 import { InventoryItem } from '@/types';
 
-type InventoryFilter = 'all' | 'expired' | 'critical' | 'warning' | 'missing_date' | 'price_changed';
+type InventoryFilter =
+  | 'all'
+  | 'expired'
+  | 'critical'
+  | 'warning'
+  | 'missing_date'
+  | 'price_changed'
+  | 'archived';
 
 export function InventoryExpiryView() {
   const {
@@ -39,16 +51,20 @@ export function InventoryExpiryView() {
     setExpiryThresholds,
     setPricingSettings,
     addInventoryItem,
+    bulkImportInventoryItems,
     updateInventoryItem,
     deleteInventoryItem,
+    archiveZeroStockItems,
     showToast,
   } = useStore();
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<InventoryFilter>('all');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showCsvModal, setShowCsvModal] = useState(false);
   const [showSettingsBox, setShowSettingsBox] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
+  const [expiryModalItem, setExpiryModalItem] = useState<InventoryItem | null>(null);
 
   // Settings drafts (Expiry + Margin + Rounding + Low Stock Threshold)
   const [critDraft, setCritDraft] = useState(expiryThresholds.criticalDays);
@@ -83,12 +99,19 @@ export function InventoryExpiryView() {
   const [editError, setEditError] = useState('');
 
   const counts = useMemo(() => {
+    let active = 0;
     let expired = 0;
     let critical = 0;
     let warning = 0;
     let missingDate = 0;
     let priceChanged = 0;
+    let archived = 0;
     for (const item of inventory) {
+      if (item.archived) {
+        archived++;
+        continue;
+      }
+      active++;
       if (item.priceChanged) priceChanged++;
       if (item.noExpiry) continue;
       if (!item.expiryDate) {
@@ -104,12 +127,18 @@ export function InventoryExpiryView() {
       else if (info.status === 'critical') critical++;
       else if (info.status === 'warning') warning++;
     }
-    return { all: inventory.length, expired, critical, warning, missingDate, priceChanged };
+    return { all: active, expired, critical, warning, missingDate, priceChanged, archived };
   }, [inventory, expiryThresholds]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return inventory.filter((item) => {
+      if (filter === 'archived') {
+        if (!item.archived) return false;
+      } else if (item.archived) {
+        return false;
+      }
+
       const matchesSearch =
         !q ||
         item.productName.toLowerCase().includes(q) ||
@@ -117,7 +146,7 @@ export function InventoryExpiryView() {
         item.supplierName.toLowerCase().includes(q);
       if (!matchesSearch) return false;
 
-      if (filter === 'all') return true;
+      if (filter === 'all' || filter === 'archived') return true;
       if (filter === 'price_changed') return Boolean(item.priceChanged);
       if (filter === 'missing_date') return !item.noExpiry && !item.expiryDate;
       if (item.noExpiry) return false;
@@ -129,6 +158,27 @@ export function InventoryExpiryView() {
       return exp.status === filter;
     });
   }, [inventory, search, filter, expiryThresholds]);
+
+  const handleEnableExpiryNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      showToast('Pelayar ini tidak menyokong notifikasi terus.', 'info');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      const urgentCount = counts.expired + counts.critical + counts.warning;
+      new Notification('SnapStok AI — Amaran Tarikh Luput', {
+        body:
+          urgentCount > 0
+            ? `Anda mempunyai ${urgentCount} produk yang tamat tempoh atau hampir luput!`
+            : 'Notifikasi aktif! Anda akan dimaklumkan apabila ada stok hampir luput.',
+        icon: '/logo.png',
+      });
+      showToast('Notifikasi tarikh luput telah diaktifkan.', 'success');
+    } else {
+      showToast('Kebenaran notifikasi tidak diberikan oleh pelayar.', 'warning');
+    }
+  };
 
   // Live preview for Manual Add form (HJ-01, HJ-02, HJ-03)
   const addParsedCost = Number(cartonCost);
@@ -400,11 +450,19 @@ export function InventoryExpiryView() {
         <div className="flex flex-wrap gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => setShowCsvModal(true)}
+            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-bold transition"
+          >
+            <Upload className="w-4 h-4" />
+            <span>Import CSV</span>
+          </button>
+          <button
+            type="button"
             onClick={() => void handleExportToGoogleDrive()}
             className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition"
           >
             <FileSpreadsheet className="w-4 h-4" />
-            <span>Excel / Sheets</span>
+            <span>Excel</span>
           </button>
           <button
             type="button"
@@ -413,6 +471,24 @@ export function InventoryExpiryView() {
           >
             <Printer className="w-4 h-4" />
             <span>PDF</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleEnableExpiryNotifications()}
+            aria-label="Aktifkan notifikasi tarikh luput"
+            title="Aktifkan Notifikasi Luput"
+            className="min-h-[44px] px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold inline-flex items-center gap-1"
+          >
+            <Bell className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={archiveZeroStockItems}
+            aria-label="Arkibkan produk 0 stok"
+            title="Arkibkan Produk Habis Stok (0 unit)"
+            className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1"
+          >
+            <Archive className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -581,6 +657,11 @@ export function InventoryExpiryView() {
                 label: `Harga Berubah (${counts.priceChanged})`,
                 active: 'bg-blue-700 text-white',
               },
+              {
+                id: 'archived',
+                label: `Diarkib (${counts.archived})`,
+                active: 'bg-slate-600 text-white',
+              },
             ] as const
           ).map((tab) => (
             <button
@@ -625,10 +706,11 @@ export function InventoryExpiryView() {
                     ? 'bg-amber-100 text-amber-900 border-amber-200'
                     : exp.status === 'safe'
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      : 'bg-amber-50 text-amber-900 border-amber-200';
+                      : 'bg-amber-50 text-amber-900 border-amber-300';
 
             const isLowStock = item.totalUnits <= pricingSettings.lowStockThreshold;
             const profit = getProfitMetrics(item.unitCost, item.sellingPrice);
+            const batchCount = Array.isArray(item.expiryBatches) ? item.expiryBatches.length : 0;
 
             return (
               <div
@@ -636,36 +718,51 @@ export function InventoryExpiryView() {
                 className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm flex flex-col justify-between gap-3 min-w-0"
               >
                 <div className="flex items-start justify-between gap-2 min-w-0">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <h3 className="font-bold text-slate-900 text-sm break-words">
-                        {item.productName}
-                      </h3>
-                      {item.isDemo && (
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
-                          DEMO
-                        </span>
-                      )}
-                      {item.isManualPrice && (
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
-                          Manual
-                        </span>
-                      )}
-                      {item.unitCost === 0 && (
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-800">
-                          Perlu Isi Harga
-                        </span>
-                      )}
-                      {profit.isLoss && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-red-600 text-white">
-                          <AlertTriangle className="w-3 h-3" />
-                          <span>JUAL RUGI!</span>
-                        </span>
-                      )}
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    {item.productImage && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={item.productImage}
+                        alt={item.productName}
+                        className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <h3 className="font-bold text-slate-900 text-sm break-words">
+                          {item.productName}
+                        </h3>
+                        {item.isDemo && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                            DEMO
+                          </span>
+                        )}
+                        {item.isManualPrice && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">
+                            Manual
+                          </span>
+                        )}
+                        {item.unitCost === 0 && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-800">
+                            Perlu Isi Harga
+                          </span>
+                        )}
+                        {batchCount > 1 && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                            {batchCount} batch FIFO
+                          </span>
+                        )}
+                        {profit.isLoss && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-red-600 text-white">
+                            <AlertTriangle className="w-3 h-3" />
+                            <span>JUAL RUGI!</span>
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-600 mt-0.5 truncate">
+                        {item.category} • {item.supplierName}
+                      </p>
                     </div>
-                    <p className="text-xs text-slate-600 mt-0.5 truncate">
-                      {item.category} • {item.supplierName}
-                    </p>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
@@ -728,17 +825,20 @@ export function InventoryExpiryView() {
                   )}
                 </div>
 
-                {/* Expiry & Unit Stepper */}
+                {/* Clickable Expiry Badge (opens AI Package Expiry Scanner + Calendar + FIFO!) & Unit Stepper */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <span
-                    className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full border ${expBadge}`}
+                  <button
+                    type="button"
+                    onClick={() => setExpiryModalItem(item)}
+                    title="Klik untuk imbas tarikh luput bungkusan atau pilih tarikh"
+                    className={`min-h-[36px] inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full border hover:opacity-85 transition cursor-pointer ${expBadge}`}
                   >
                     <CalendarClock className="w-3.5 h-3.5" />
                     <span>
                       {exp.label}
-                      {!item.noExpiry && item.expiryDate ? ` (${formatDateMY(item.expiryDate)})` : ''}
+                      {!item.noExpiry && item.expiryDate ? ` (${formatDateMY(item.expiryDate)})` : ' + Isi'}
                     </span>
-                  </span>
+                  </button>
 
                   <div className="flex items-center gap-2">
                     {isLowStock && (
@@ -750,9 +850,11 @@ export function InventoryExpiryView() {
                       <button
                         type="button"
                         onClick={() =>
-                          updateInventoryItem(item.id, {
-                            totalUnits: Math.max(0, item.totalUnits - 1),
-                          })
+                          updateInventoryItem(
+                            item.id,
+                            { totalUnits: Math.max(0, item.totalUnits - 1) },
+                            'Tolak 1 unit'
+                          )
                         }
                         className="w-9 h-9 rounded-lg bg-white hover:bg-slate-200 flex items-center justify-center text-slate-800 shadow-xs"
                         aria-label={`Kurangkan 1 unit ${item.productName}`}
@@ -765,9 +867,11 @@ export function InventoryExpiryView() {
                       <button
                         type="button"
                         onClick={() =>
-                          updateInventoryItem(item.id, {
-                            totalUnits: item.totalUnits + 1,
-                          })
+                          updateInventoryItem(
+                            item.id,
+                            { totalUnits: item.totalUnits + 1 },
+                            'Tambah 1 unit'
+                          )
                         }
                         className="w-9 h-9 rounded-lg bg-white hover:bg-emerald-100 flex items-center justify-center text-emerald-700 shadow-xs"
                         aria-label={`Tambah 1 unit ${item.productName}`}
@@ -1141,6 +1245,24 @@ export function InventoryExpiryView() {
           </div>
         </div>
       )}
+
+      {/* 1-Tap Tarikh Luput Bungkusan & FIFO Batch Modal (buka apabila klik lencana tarikh!) */}
+      <ExpiryPackageModal
+        item={expiryModalItem}
+        onClose={() => setExpiryModalItem(null)}
+        onSave={(itemId, patch, logAction) => {
+          updateInventoryItem(itemId, patch, logAction);
+          showToast('Tarikh luput & maklumat bungkusan telah disimpan!', 'success');
+        }}
+      />
+
+      {/* Cara C: Import Excel / CSV Pukal */}
+      <CsvImportModal
+        open={showCsvModal}
+        pricingSettings={pricingSettings}
+        onClose={() => setShowCsvModal(false)}
+        onImport={bulkImportInventoryItems}
+      />
     </div>
   );
 }

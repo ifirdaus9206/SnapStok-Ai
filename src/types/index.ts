@@ -63,6 +63,19 @@ export interface InventoryPriceHistoryEntry {
   note: string;
 }
 
+export interface InventoryBatch {
+  id: string;
+  expiryDate: string; // YYYY-MM-DD
+  qty: number;
+  addedAt: string;
+}
+
+export interface StockActivityEntry {
+  at: string;
+  by: string;
+  action: string;
+}
+
 export interface InventoryItem {
   id: string;
   receiptId?: string;
@@ -80,8 +93,13 @@ export interface InventoryItem {
   previousSellingPrice?: number;
   priceChanged?: boolean;
   priceHistory?: InventoryPriceHistoryEntry[];
-  expiryDate: string; // YYYY-MM-DD or ''
-  noExpiry?: boolean; // Produk tidak luput (cth: tisu, tin, barangan kering)
+  expiryDate: string; // Earliest FIFO YYYY-MM-DD or ''
+  expiryBatches?: InventoryBatch[];
+  expiryNeedsConfirm?: boolean;
+  noExpiry?: boolean; // Produk tidak luput (cth: garam, gula, tisu)
+  productImage?: string; // Thumbnail bungkusan produk (data URL ringan)
+  archived?: boolean;
+  activityLog?: StockActivityEntry[];
   lowStockThreshold: number;
   updatedAt: string;
   isDemo?: boolean;

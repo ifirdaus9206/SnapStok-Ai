@@ -79,8 +79,10 @@ interface StoreContextValue {
   addScanFailureLog: (log: Omit<ScanFailureLog, 'id' | 'timestamp'>) => void;
   clearScanFailureLogs: () => void;
   addInventoryItem: (item: Omit<InventoryItem, 'id' | 'updatedAt'>) => void;
-  updateInventoryItem: (id: string, patch: Partial<InventoryItem>) => void;
+  bulkImportInventoryItems: (items: Omit<InventoryItem, 'id' | 'updatedAt'>[]) => void;
+  updateInventoryItem: (id: string, patch: Partial<InventoryItem>, logAction?: string) => void;
   deleteInventoryItem: (id: string) => void;
+  archiveZeroStockItems: () => void;
   setExpiryThresholds: (next: ExpiryThresholds) => void;
   setPricingSettings: (next: PricingSettings, recalculateAutoItems?: boolean) => void;
   dismissOnboarding: () => void;
@@ -446,6 +448,43 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           Math.abs(it.unitCost - existing.unitCost) >= 0.01;
         const prevHistory = Array.isArray(existing.priceHistory) ? existing.priceHistory : [];
 
+        const existingBatches = Array.isArray(existing.expiryBatches)
+          ? [...existing.expiryBatches]
+          : existing.expiryDate
+            ? [
+                {
+                  id: `batch-init-${existing.id}`,
+                  expiryDate: existing.expiryDate,
+                  qty: existing.totalUnits,
+                  addedAt: existing.updatedAt,
+                },
+              ]
+            : [];
+
+        if (it.expiryDate) {
+          const sameBatchIdx = existingBatches.findIndex((b) => b.expiryDate === it.expiryDate);
+          if (sameBatchIdx !== -1) {
+            existingBatches[sameBatchIdx] = {
+              ...existingBatches[sameBatchIdx],
+              qty: existingBatches[sameBatchIdx].qty + it.totalUnits,
+            };
+          } else {
+            existingBatches.push({
+              id: `batch-${Date.now()}-${index}`,
+              expiryDate: it.expiryDate,
+              qty: it.totalUnits,
+              addedAt: now,
+            });
+          }
+          existingBatches.sort((a, b) => a.expiryDate.localeCompare(b.expiryDate));
+        }
+
+        const earliestFifoExpiry =
+          existingBatches.length > 0
+            ? existingBatches[0].expiryDate
+            : it.expiryDate || existing.expiryDate;
+        const prevLogs = Array.isArray(existing.activityLog) ? existing.activityLog : [];
+
         nextInventory[existingIdx] = {
           ...existing,
           receiptId,
@@ -469,7 +508,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 ...prevHistory.slice(0, 9),
               ]
             : prevHistory,
-          expiryDate: it.expiryDate || existing.expiryDate,
+          expiryDate: earliestFifoExpiry,
+          expiryBatches: existingBatches,
+          archived: false,
+          activityLog: [
+            {
+              at: now,
+              by: store?.ownerName || 'Pemilik Kedai',
+              action: `Imbas +${it.totalUnits} ${it.unitLabel} (${params.receiptNo})`,
+            },
+            ...prevLogs.slice(0, 9),
+          ],
           updatedAt: now,
         };
       } else {
@@ -498,7 +547,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             },
           ],
           expiryDate: it.expiryDate,
+          expiryBatches: it.expiryDate
+            ? [
+                {
+                  id: `batch-${Date.now()}-${index}`,
+                  expiryDate: it.expiryDate,
+                  qty: it.totalUnits,
+                  addedAt: now,
+                },
+              ]
+            : [],
           noExpiry: false,
+          archived: false,
+          activityLog: [
+            {
+              at: now,
+              by: store?.ownerName || 'Pemilik Kedai',
+              action: `Tambah dari imbasan (${it.totalUnits} ${it.unitLabel})`,
+            },
+          ],
           lowStockThreshold: pricingSettings.lowStockThreshold,
           updatedAt: now,
           isDemo: false,
@@ -542,6 +609,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const newItem: InventoryItem = {
       ...item,
       id: `inv-${Date.now()}`,
+      expiryBatches: item.expiryDate
+        ? [{ id: `batch-${Date.now()}`, expiryDate: item.expiryDate, qty: item.totalUnits, addedAt: now }]
+        : [],
       priceHistory: [
         {
           date: now,
@@ -550,6 +620,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           note: 'Tambah manual',
         },
       ],
+      activityLog: [
+        {
+          at: now,
+          by: store?.ownerName || 'Pemilik Kedai',
+          action: `Tambah manual (${item.totalUnits} ${item.unitLabel})`,
+        },
+      ],
+      archived: false,
       updatedAt: now,
       isDemo: false,
     };
@@ -557,17 +635,76 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     showToast(`${item.productName} telah ditambah ke inventori.`, 'success');
   };
 
-  const updateInventoryItem = (id: string, patch: Partial<InventoryItem>) => {
+  const bulkImportInventoryItems = (items: Omit<InventoryItem, 'id' | 'updatedAt'>[]) => {
+    if (items.length === 0) return;
+    const now = new Date().toISOString();
+    const mapped: InventoryItem[] = items.map((item, idx) => ({
+      ...item,
+      id: `inv-csv-${Date.now()}-${idx}`,
+      expiryBatches: item.expiryDate
+        ? [{ id: `batch-csv-${Date.now()}-${idx}`, expiryDate: item.expiryDate, qty: item.totalUnits, addedAt: now }]
+        : [],
+      priceHistory: [
+        { date: now, unitCost: item.unitCost, sellingPrice: item.sellingPrice, note: 'Import CSV' },
+      ],
+      activityLog: [
+        {
+          at: now,
+          by: store?.ownerName || 'Pemilik Kedai',
+          action: `Import Excel/CSV (${item.totalUnits} ${item.unitLabel})`,
+        },
+      ],
+      archived: false,
+      updatedAt: now,
+      isDemo: false,
+    }));
+    setInventory((prev) => [...mapped, ...prev]);
+    showToast(`${mapped.length} produk berjaya diimport daripada Excel/CSV!`, 'success');
+  };
+
+  const updateInventoryItem = (id: string, patch: Partial<InventoryItem>, logAction?: string) => {
+    const now = new Date().toISOString();
     setInventory((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, ...patch, updatedAt: new Date().toISOString() } : item
-      )
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const prevLogs = Array.isArray(item.activityLog) ? item.activityLog : [];
+        return {
+          ...item,
+          ...patch,
+          activityLog: logAction
+            ? [
+                { at: now, by: store?.ownerName || 'Pemilik Kedai', action: logAction },
+                ...prevLogs.slice(0, 9),
+              ]
+            : prevLogs,
+          updatedAt: now,
+        };
+      })
     );
   };
 
   const deleteInventoryItem = (id: string) => {
     setInventory((prev) => prev.filter((item) => item.id !== id));
     showToast('Item stok telah dipadam.', 'info');
+  };
+
+  const archiveZeroStockItems = () => {
+    let count = 0;
+    setInventory((prev) =>
+      prev.map((item) => {
+        if (!item.archived && item.totalUnits === 0) {
+          count++;
+          return { ...item, archived: true, updatedAt: new Date().toISOString() };
+        }
+        return item;
+      })
+    );
+    showToast(
+      count > 0
+        ? `${count} produk habis stok (0 unit) telah diarkibkan.`
+        : 'Tiada produk habis stok untuk diarkibkan.',
+      'info'
+    );
   };
 
   const setExpiryThresholds = (next: ExpiryThresholds) => {
@@ -827,8 +964,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         addScanFailureLog,
         clearScanFailureLogs,
         addInventoryItem,
+        bulkImportInventoryItems,
         updateInventoryItem,
         deleteInventoryItem,
+        archiveZeroStockItems,
         setExpiryThresholds,
         setPricingSettings,
         dismissOnboarding: () => setOnboardingDismissed(true),
