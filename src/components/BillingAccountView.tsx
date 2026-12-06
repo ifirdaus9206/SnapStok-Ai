@@ -68,15 +68,14 @@ export function BillingAccountView() {
 
       const data = await res.json();
       if (!res.ok || !data.paymentUrl) {
-        showToast(data.error || 'Gagal memulakan pembayaran FPX. Sila cuba lagi.', 'warning');
+        showToast(
+          data.error || 'Pembayaran FPX sedang diselenggara. Sila hubungi sokongan WhatsApp.',
+          'warning'
+        );
         return;
       }
 
-      if (data.mode === 'live') {
-        window.location.href = data.paymentUrl;
-      } else {
-        activatePaidPlan(planTier, { orderId: data.orderId, billCode: data.billCode });
-      }
+      window.location.href = data.paymentUrl;
     } catch {
       showToast('Sambungan ke gerbang FPX tergendala. Sila cuba sebentar lagi.', 'warning');
     } finally {

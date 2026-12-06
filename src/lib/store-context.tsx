@@ -255,64 +255,72 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
   }, [store]);
 
-  // Handle ToyyibPay FPX Return URL
+  // Handle ToyyibPay FPX Return URL (wajib sahkan billcode di pelayan ToyyibPay!)
   useEffect(() => {
     if (!hydrated || !store) return;
     const params = new URLSearchParams(window.location.search);
-    const paymentStatus = params.get('payment_status');
     const statusId = params.get('status_id');
     const planParam = params.get('plan') as Exclude<PlanTier, 'free'> | null;
-    const orderId = params.get('order_id') || `FPX-${Date.now()}`;
-    const billCode = params.get('billcode') || `BILL-${Date.now().toString().slice(-6)}`;
+    const orderId = params.get('order_id') || '';
+    const billCode = params.get('billcode') || '';
 
-    if (
-      (paymentStatus === 'success' || statusId === '1') &&
-      planParam &&
-      ['asas', 'pro', 'bisnes'].includes(planParam)
-    ) {
-      const plan = PLANS[planParam];
-      const renewal = computeRollingRenewal(
-        store.planTier === 'free' ? undefined : store.subscriptionEndsAt,
-        planParam
-      );
-      try {
-        localStorage.setItem(DEMO_CLEARED_KEY, '1');
-      } catch {}
-      setStore((prev) =>
-        prev
-          ? {
-              ...prev,
-              ...renewal,
-              demoCleared: true,
-            }
-          : prev
-      );
-      setInventory((prev) => prev.filter((item) => !item.isDemo));
-      setReceipts((prev) => prev.filter((r) => !r.isDemo));
-      setBuku555((prev) => prev.filter((b) => !b.isDemo));
-      setPaymentHistory((prev) => [
-        {
-          id: `payhist-${Date.now()}`,
-          orderId,
-          billCode,
-          planTier: planParam,
-          planName: plan.name,
-          amountRm: plan.priceRm,
-          status: 'paid',
-          paidAt: new Date().toISOString(),
-          cycleEndsAt: renewal.subscriptionEndsAt,
-        },
-        ...prev,
-      ]);
-
-      showToast(
-        `Pembayaran FPX berjaya! ${plan.name} aktif 30 hari, kuota ditetapkan semula ke 0 & rekod DEMO sahaja dikosongkan.`,
-        'success'
-      );
-
+    if (statusId === '1' && billCode && planParam && ['asas', 'pro', 'bisnes'].includes(planParam)) {
       window.history.replaceState({}, '', window.location.pathname);
+      void (async () => {
+        try {
+          const vRes = await fetch('/api/payment/toyyibpay/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ billCode }),
+          });
+          const vJson = await vRes.json();
+          if (!vJson.paid) {
+            showToast(
+              'Pengesahan bayaran FPX belum diterima daripada bank. Sila tunggu sebentar atau hubungi sokongan.',
+              'warning'
+            );
+            return;
+          }
+
+          const plan = PLANS[planParam];
+          const renewal = computeRollingRenewal(
+            store.planTier === 'free' ? undefined : store.subscriptionEndsAt,
+            planParam
+          );
+          try {
+            localStorage.setItem(DEMO_CLEARED_KEY, '1');
+          } catch {}
+          setStore((prev) => (prev ? { ...prev, ...renewal, demoCleared: true } : prev));
+          setInventory((prev) => prev.filter((item) => !item.isDemo));
+          setReceipts((prev) => prev.filter((r) => !r.isDemo));
+          setBuku555((prev) => prev.filter((b) => !b.isDemo));
+          setPaymentHistory((prev) => [
+            {
+              id: `payhist-${Date.now()}`,
+              orderId: orderId || `FPX-${Date.now()}`,
+              billCode,
+              planTier: planParam,
+              planName: plan.name,
+              amountRm: plan.priceRm,
+              status: 'paid',
+              paidAt: new Date().toISOString(),
+              cycleEndsAt: renewal.subscriptionEndsAt,
+            },
+            ...prev,
+          ]);
+          showToast(
+            `Pembayaran FPX disahkan! ${plan.name} aktif 30 hari, kuota ditetapkan semula ke 0 & rekod DEMO sahaja dikosongkan.`,
+            'success'
+          );
+        } catch {
+          showToast('Gagal mengesahkan status bayaran FPX buat masa ini.', 'warning');
+        }
+      })();
     } else if (statusId === '3') {
-      showToast('Pembayaran FPX tidak berjaya atau dibatalkan di bank. Tiada perubahan pada pelan anda.', 'warning');
+      showToast(
+        'Pembayaran FPX tidak berjaya atau dibatalkan di bank. Tiada perubahan pada pelan anda.',
+        'warning'
+      );
       window.history.replaceState({}, '', window.location.pathname);
     }
   }, [hydrated, store]);

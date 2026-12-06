@@ -21,10 +21,8 @@ import {
 import { useStore } from '@/lib/store-context';
 import { GatekeeperScanResponse, ScannedLineItem, ScanImportSummary } from '@/types';
 import { formatRM } from '@/lib/utils';
-import {
-  shareOrDownloadCsvForGoogleDrive,
-  shareOrDownloadReceiptImage,
-} from '@/lib/google-export';
+import { shareOrDownloadReceiptImage } from '@/lib/google-export';
+import { GoogleSheetsExportModal } from '@/components/GoogleSheetsExportModal';
 
 interface ScanReceiptViewProps {
   isOffline?: boolean;
@@ -89,6 +87,7 @@ export function ScanReceiptView({ isOffline = false, onGoToInventory }: ScanRece
 
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [scanning, setScanning] = useState(false);
+  const [showSheetsModal, setShowSheetsModal] = useState(false);
   const [scanResult, setScanResult] = useState<GatekeeperScanResponse | null>(null);
   const [autoSavedItems, setAutoSavedItems] = useState<ScannedLineItem[]>([]);
   const [importSummary, setImportSummary] = useState<ScanImportSummary | null>(null);
@@ -219,8 +218,7 @@ export function ScanReceiptView({ isOffline = false, onGoToInventory }: ScanRece
     );
   };
 
-  const handleExportReceiptCsvToCustomerSheets = async () => {
-    if (!autoSavedMeta || autoSavedItems.length === 0) return;
+  const getReceiptExportData = () => {
     const headers = [
       'Tarikh',
       'Pembekal',
@@ -235,9 +233,9 @@ export function ScanReceiptView({ isOffline = false, onGoToInventory }: ScanRece
       'Tarikh Luput',
     ];
     const rows = autoSavedItems.map((it) => [
-      autoSavedMeta.receiptDate,
-      autoSavedMeta.supplierName,
-      autoSavedMeta.receiptNo,
+      autoSavedMeta?.receiptDate || '',
+      autoSavedMeta?.supplierName || '',
+      autoSavedMeta?.receiptNo || '',
       it.productName,
       it.category,
       it.cartonQty,
@@ -247,19 +245,12 @@ export function ScanReceiptView({ isOffline = false, onGoToInventory }: ScanRece
       it.sellingPrice.toFixed(2),
       it.expiryDate || '-',
     ]);
+    return { headers, rows };
+  };
 
-    const mode = await shareOrDownloadCsvForGoogleDrive({
-      fileName: `SnapStok_Resit_${autoSavedMeta.receiptDate}.csv`,
-      title: `Senarai Barang Resit ${autoSavedMeta.supplierName}`,
-      headers,
-      rows,
-    });
-    showToast(
-      mode === 'shared'
-        ? 'Pilih Google Sheets / Google Drive pada menu kongsi anda.'
-        : 'Fail CSV dimuat turun — terus buka dalam Google Sheets / Drive anda.',
-      'success'
-    );
+  const handleExportReceiptCsvToCustomerSheets = () => {
+    if (!autoSavedMeta || autoSavedItems.length === 0) return;
+    setShowSheetsModal(true);
   };
 
   const disabledScan = scanning || !subscription.canScan || isOffline;
@@ -622,6 +613,15 @@ export function ScanReceiptView({ isOffline = false, onGoToInventory }: ScanRece
           </div>
         </div>
       )}
+      <GoogleSheetsExportModal
+        open={showSheetsModal}
+        title={`Senarai Barang Resit ${autoSavedMeta?.supplierName || ''}`}
+        fileName={`SnapStok_Resit_${autoSavedMeta?.receiptDate || new Date().toISOString().slice(0, 10)}.csv`}
+        headers={getReceiptExportData().headers}
+        rows={getReceiptExportData().rows}
+        onClose={() => setShowSheetsModal(false)}
+        onNotify={showToast}
+      />
     </div>
   );
 }

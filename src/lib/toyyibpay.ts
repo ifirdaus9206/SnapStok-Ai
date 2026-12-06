@@ -7,7 +7,10 @@ export function getToyyibPayBaseUrl(): string {
 }
 
 export function isToyyibPayConfigured(): boolean {
-  return Boolean(process.env.TOYYIBPAY_SECRET_KEY && process.env.TOYYIBPAY_CATEGORY_CODE);
+  return Boolean(
+    (process.env.TOYYIBPAY_SECRET_KEY || '').trim() &&
+      (process.env.TOYYIBPAY_CATEGORY_CODE || '').trim()
+  );
 }
 
 export interface CreateToyyibPayBillParams {
@@ -21,7 +24,7 @@ export interface CreateToyyibPayBillParams {
 }
 
 export interface CreateToyyibPayBillResult {
-  mode: 'live' | 'instant_preview';
+  mode: 'live';
   billCode: string;
   orderId: string;
   paymentUrl: string;
@@ -36,22 +39,17 @@ export async function createToyyibPayBill(
   const amountSen = Math.round(plan.priceRm * 100);
 
   if (!isToyyibPayConfigured()) {
-    const mockBillCode = `FPX${Date.now().toString().slice(-8)}`;
-    return {
-      mode: 'instant_preview',
-      billCode: mockBillCode,
-      orderId,
-      paymentUrl: `${params.appUrl}/?payment_status=success&plan=${params.planTier}&order_id=${orderId}&billcode=${mockBillCode}`,
-      amountRm: plan.priceRm,
-    };
+    throw new Error(
+      'Pembayaran FPX dalam talian sedang diselenggara buat sementara waktu. Sila hubungi sokongan WhatsApp kami untuk pengaktifan pelan.'
+    );
   }
 
   const baseUrl = getToyyibPayBaseUrl();
   const form = new URLSearchParams({
-    userSecretKey: process.env.TOYYIBPAY_SECRET_KEY || '',
-    categoryCode: process.env.TOYYIBPAY_CATEGORY_CODE || '',
+    userSecretKey: (process.env.TOYYIBPAY_SECRET_KEY || '').trim(),
+    categoryCode: (process.env.TOYYIBPAY_CATEGORY_CODE || '').trim(),
     billName: `SnapStok AI ${plan.name} (30 Hari)`,
-    billDescription: `Langganan Rolling 30 Hari + 3 Hari Ehsan untuk ${params.storeName}`,
+    billDescription: `Langganan Kitaran 30 Hari + 3 Hari Ehsan untuk ${params.storeName}`,
     billPriceSetting: '1',
     billPayorInfo: '1',
     billAmount: String(amountSen),
@@ -73,7 +71,7 @@ export async function createToyyibPayBill(
   });
 
   if (!res.ok) {
-    throw new Error('Gagal berhubung dengan gerbang pembayaran FPX.');
+    throw new Error('Gagal berhubung dengan gerbang pembayaran FPX. Sila cuba sebentar lagi.');
   }
 
   const data = await res.json();
@@ -90,4 +88,29 @@ export async function createToyyibPayBill(
     paymentUrl: `${baseUrl}/${billCode}`,
     amountRm: plan.priceRm,
   };
+}
+
+/**
+ * Sahkan status bayaran FPX terus di pelayan ToyyibPay (elak manipulasi URL oleh pengguna)
+ */
+export async function verifyToyyibPayBillPaid(billCode: string): Promise<boolean> {
+  if (!isToyyibPayConfigured() || !billCode) return false;
+  const baseUrl = getToyyibPayBaseUrl();
+  const form = new URLSearchParams({
+    billCode,
+    billpaymentStatus: '1',
+  });
+
+  try {
+    const res = await fetch(`${baseUrl}/index.php/api/getBillTransactions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+    });
+    if (!res.ok) return false;
+    const rows = await res.json();
+    return Array.isArray(rows) && rows.some((r) => String(r?.billpaymentStatus) === '1');
+  } catch {
+    return false;
+  }
 }

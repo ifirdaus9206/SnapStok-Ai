@@ -28,9 +28,10 @@ import {
   RoundingMode,
   UNIT_OPTIONS,
 } from '@/lib/pricing';
-import { printReportAsPdf, shareOrDownloadCsvForGoogleDrive } from '@/lib/google-export';
+import { printReportAsPdf } from '@/lib/google-export';
 import { ExpiryPackageModal } from '@/components/ExpiryPackageModal';
 import { CsvImportModal } from '@/components/CsvImportModal';
+import { GoogleSheetsExportModal } from '@/components/GoogleSheetsExportModal';
 import { InventoryItem } from '@/types';
 
 type InventoryFilter =
@@ -45,6 +46,7 @@ type InventoryFilter =
 export function InventoryExpiryView() {
   const {
     store,
+    subscription,
     inventory,
     expiryThresholds,
     pricingSettings,
@@ -55,6 +57,7 @@ export function InventoryExpiryView() {
     updateInventoryItem,
     deleteInventoryItem,
     archiveZeroStockItems,
+    deductScanQuotaOnly,
     showToast,
   } = useStore();
 
@@ -62,6 +65,7 @@ export function InventoryExpiryView() {
   const [filter, setFilter] = useState<InventoryFilter>('all');
   const [showAddModal, setShowAddModal] = useState(false);
   const [showCsvModal, setShowCsvModal] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
   const [showSettingsBox, setShowSettingsBox] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
   const [expiryModalItem, setExpiryModalItem] = useState<InventoryItem | null>(null);
@@ -387,25 +391,12 @@ export function InventoryExpiryView() {
     return { headers, rows };
   };
 
-  const handleExportToGoogleDrive = async () => {
+  const handleExportToGoogleDrive = () => {
     if (inventory.length === 0) {
       showToast('Tiada stok untuk dieksport buat masa ini.', 'info');
       return;
     }
-    const { headers, rows } = buildExportData();
-    const today = new Date().toISOString().slice(0, 10);
-    const mode = await shareOrDownloadCsvForGoogleDrive({
-      fileName: `SnapStok_Stok_${today}.csv`,
-      title: `Senarai Stok ${store?.storeName || 'Kedai Runcit'}`,
-      headers,
-      rows,
-    });
-    showToast(
-      mode === 'shared'
-        ? 'Pilih Google Drive atau Google Sheets pada telefon anda untuk simpan stok.'
-        : 'Fail Excel/CSV stok dimuat turun — sedia dibuka dalam Google Sheets / Excel.',
-      'success'
-    );
+    setShowExportModal(true);
   };
 
   const handlePrintPdf = () => {
@@ -1246,9 +1237,11 @@ export function InventoryExpiryView() {
         </div>
       )}
 
-      {/* 1-Tap Tarikh Luput Bungkusan & FIFO Batch Modal (buka apabila klik lencana tarikh!) */}
+      {/* 1-Tap Tarikh Luput Bungkusan & FIFO Batch Modal */}
       <ExpiryPackageModal
         item={expiryModalItem}
+        canScan={Boolean(subscription?.canScan)}
+        onQuotaDeduct={deductScanQuotaOnly}
         onClose={() => setExpiryModalItem(null)}
         onSave={(itemId, patch, logAction) => {
           updateInventoryItem(itemId, patch, logAction);
@@ -1256,12 +1249,23 @@ export function InventoryExpiryView() {
         }}
       />
 
-      {/* Cara C: Import Excel / CSV Pukal */}
+      {/* Cara C: Import Excel / CSV Pukal (auto-simpan terus ke stok) */}
       <CsvImportModal
         open={showCsvModal}
         pricingSettings={pricingSettings}
         onClose={() => setShowCsvModal(false)}
         onImport={bulkImportInventoryItems}
+      />
+
+      {/* Simpan ke Google Sheets / Drive / Muat Turun CSV */}
+      <GoogleSheetsExportModal
+        open={showExportModal}
+        title={`Senarai Stok ${store?.storeName || 'Kedai Runcit'}`}
+        fileName={`SnapStok_Stok_${new Date().toISOString().slice(0, 10)}.csv`}
+        headers={buildExportData().headers}
+        rows={buildExportData().rows}
+        onClose={() => setShowExportModal(false)}
+        onNotify={showToast}
       />
     </div>
   );

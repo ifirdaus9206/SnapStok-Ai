@@ -113,7 +113,10 @@ export function CsvImportModal({
         setError('Tiada produk sah ditemui dalam fail CSV.');
         return;
       }
-      setPreview(parsed);
+      // Terus simpan automatik ke stok sebaik fail CSV dimuat naik!
+      onImport(parsed);
+      setPreview([]);
+      onClose();
     } catch {
       setError('Gagal membaca fail CSV. Pastikan format mengikut templat.');
     }

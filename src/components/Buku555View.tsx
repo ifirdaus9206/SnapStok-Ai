@@ -21,7 +21,8 @@ import {
   formatRM,
   isValidMalaysiaPhone,
 } from '@/lib/utils';
-import { printReportAsPdf, shareOrDownloadCsvForGoogleDrive } from '@/lib/google-export';
+import { printReportAsPdf } from '@/lib/google-export';
+import { GoogleSheetsExportModal } from '@/components/GoogleSheetsExportModal';
 import { Buku555Entry } from '@/types';
 
 export function Buku555View() {
@@ -38,6 +39,7 @@ export function Buku555View() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'unpaid' | 'paid'>('all');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
   const [payingEntry, setPayingEntry] = useState<Buku555Entry | null>(null);
 
   // Add form state
@@ -168,25 +170,12 @@ export function Buku555View() {
     return { headers, rows };
   };
 
-  const handleExportBuku555 = async () => {
+  const handleExportBuku555 = () => {
     if (buku555.length === 0) {
       showToast('Tiada rekod Buku 555 untuk dieksport.', 'info');
       return;
     }
-    const { headers, rows } = buildExportData();
-    const today = new Date().toISOString().slice(0, 10);
-    const mode = await shareOrDownloadCsvForGoogleDrive({
-      fileName: `SnapStok_Buku555_${today}.csv`,
-      title: `Rekod Buku 555 ${store?.storeName || 'Kedai Runcit'}`,
-      headers,
-      rows,
-    });
-    showToast(
-      mode === 'shared'
-        ? 'Pilih Google Drive atau Google Sheets pada telefon anda untuk simpan Buku 555.'
-        : 'Fail Excel/CSV Buku 555 dimuat turun — sedia dibuka dalam Google Sheets / Excel.',
-      'success'
-    );
+    setShowExportModal(true);
   };
 
   const handlePrintPdf = () => {
@@ -619,6 +608,22 @@ export function Buku555View() {
           </div>
         </div>
       )}
+
+      {showExportModal && (() => {
+        const { headers, rows } = buildExportData();
+        const today = new Date().toISOString().slice(0, 10);
+        return (
+          <GoogleSheetsExportModal
+            open={showExportModal}
+            title={`Simpan Buku 555 — ${store?.storeName || 'Kedai Runcit'}`}
+            fileName={`SnapStok_Buku555_${today}.csv`}
+            headers={headers}
+            rows={rows}
+            onClose={() => setShowExportModal(false)}
+            onNotify={showToast}
+          />
+        );
+      })()}
     </div>
   );
 }

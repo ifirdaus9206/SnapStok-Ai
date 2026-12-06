@@ -34,6 +34,8 @@ interface ExpiryScanResult {
 
 interface ExpiryPackageModalProps {
   item: InventoryItem | null;
+  canScan: boolean;
+  onQuotaDeduct: () => void;
   onClose: () => void;
   onSave: (
     itemId: string,
@@ -77,7 +79,13 @@ async function resizeImage(file: File, maxSide: number, quality: number): Promis
   });
 }
 
-export function ExpiryPackageModal({ item, onClose, onSave }: ExpiryPackageModalProps) {
+export function ExpiryPackageModal({
+  item,
+  canScan,
+  onQuotaDeduct,
+  onClose,
+  onSave,
+}: ExpiryPackageModalProps) {
   const camRef = useRef<HTMLInputElement>(null);
   const galRef = useRef<HTMLInputElement>(null);
 
@@ -106,6 +114,15 @@ export function ExpiryPackageModal({ item, onClose, onSave }: ExpiryPackageModal
   if (!item) return null;
 
   const handleImageFile = async (file: File) => {
+    if (!canScan) {
+      setScanResult({
+        found: false,
+        confidence: 'low',
+        note: 'Kuota Imbasan AI anda telah habis atau langganan tamat. Sila pilih tarikh melalui kalendar atau naik taraf pelan.',
+      });
+      return;
+    }
+
     setScanning(true);
     setScanResult(null);
     try {
@@ -123,6 +140,7 @@ export function ExpiryPackageModal({ item, onClose, onSave }: ExpiryPackageModal
       const data = (await res.json()) as ExpiryScanResult;
       setScanResult(data);
       if (data.found && data.recommendedExpiryDate) {
+        onQuotaDeduct(); // Potong 1 kuota apabila AI berjaya baca tarikh luput bungkusan
         setSelectedDate(data.recommendedExpiryDate);
         setNoExpiry(false);
       }
