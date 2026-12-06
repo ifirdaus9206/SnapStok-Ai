@@ -419,19 +419,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const nextInventory = [...inventory];
 
     params.items.forEach((it, index) => {
+      const key = normalizeProductKey(it.productName);
+      const existingIdx = nextInventory.findIndex(
+        (existing) => !existing.isDemo && normalizeProductKey(existing.productName) === key
+      );
+
+      const effectiveMargin =
+        existingIdx !== -1 && nextInventory[existingIdx].marginPct !== undefined
+          ? nextInventory[existingIdx].marginPct!
+          : pricingSettings.defaultMarginPct;
+
       const autoSell = calculateAutoSellingPrice(
         it.unitCost,
-        pricingSettings.defaultMarginPct,
+        effectiveMargin,
         pricingSettings.roundingMode
       );
       totalUnitsAdded += it.totalUnits;
       totalModal += it.unitCost * it.totalUnits;
       estRevenue += autoSell * it.totalUnits;
-
-      const key = normalizeProductKey(it.productName);
-      const existingIdx = nextInventory.findIndex(
-        (existing) => !existing.isDemo && normalizeProductKey(existing.productName) === key
-      );
 
       if (existingIdx !== -1) {
         const existing = nextInventory[existingIdx];
@@ -742,9 +747,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if (item.isManualPrice) {
             return { ...item, lowStockThreshold };
           }
+          const effectiveMargin =
+            item.marginPct !== undefined ? item.marginPct : cleaned.defaultMarginPct;
           const newSell = calculateAutoSellingPrice(
             item.unitCost,
-            cleaned.defaultMarginPct,
+            effectiveMargin,
             cleaned.roundingMode
           );
           const changed = Math.abs(newSell - item.sellingPrice) >= 0.01;

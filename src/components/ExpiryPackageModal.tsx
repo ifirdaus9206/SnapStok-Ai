@@ -109,7 +109,7 @@ export function ExpiryPackageModal({
         : []
   );
   const [newBatchDate, setNewBatchDate] = useState('');
-  const [newBatchQty, setNewBatchQty] = useState(1);
+  const [newBatchQty, setNewBatchQty] = useState('');
 
   if (!item) return null;
 
@@ -156,16 +156,17 @@ export function ExpiryPackageModal({
   };
 
   const handleAddBatch = () => {
-    if (!newBatchDate || newBatchQty < 1) return;
+    const qtyNum = parseInt(newBatchQty, 10);
+    if (!newBatchDate || !Number.isFinite(qtyNum) || qtyNum < 1) return;
     const next = [...batches];
     const idx = next.findIndex((b) => b.expiryDate === newBatchDate);
     if (idx !== -1) {
-      next[idx] = { ...next[idx], qty: next[idx].qty + newBatchQty };
+      next[idx] = { ...next[idx], qty: next[idx].qty + qtyNum };
     } else {
       next.push({
         id: `batch-${Date.now()}`,
         expiryDate: newBatchDate,
-        qty: newBatchQty,
+        qty: qtyNum,
         addedAt: new Date().toISOString(),
       });
     }
@@ -174,7 +175,7 @@ export function ExpiryPackageModal({
     setSelectedDate(next[0].expiryDate);
     setNoExpiry(false);
     setNewBatchDate('');
-    setNewBatchQty(1);
+    setNewBatchQty('');
   };
 
   const handleConfirmSave = () => {
@@ -437,11 +438,15 @@ export function ExpiryPackageModal({
                 className="flex-1 min-h-[38px] px-2 rounded-lg border border-slate-300 bg-white"
               />
               <input
-                type="number"
-                min={1}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
                 value={newBatchQty}
-                onChange={(e) => setNewBatchQty(Math.max(1, Number(e.target.value) || 1))}
-                className="w-16 min-h-[38px] px-2 rounded-lg border border-slate-300 bg-white font-bold"
+                onChange={(e) => {
+                  const digitsOnly = e.target.value.replace(/[^0-9]/g, '');
+                  setNewBatchQty(digitsOnly);
+                }}
+                className="w-16 min-h-[38px] px-2 rounded-lg border border-slate-300 bg-white font-bold text-center"
                 placeholder="Qty"
               />
               <button

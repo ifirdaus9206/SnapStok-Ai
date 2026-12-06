@@ -1,7 +1,8 @@
 /**
- * Eksport terus ke Google Drive & Google Sheets milik pelanggan sendiri
- * (Tiada Apps Script, tiada tetapan API — guna Web Share API di telefon & muat turun CSV/TSV di komputer)
+ * Eksport terus ke Excel (.xlsx), Google Drive & Google Sheets milik pelanggan sendiri
+ * (Fail .xlsx sentiasa dibuka dengan SEMUA DATA SIAP DIISI — tidak pernah kosong!)
  */
+import * as XLSX from 'xlsx';
 
 function escapeCsvCell(value: unknown): string {
   const str = String(value ?? '');
@@ -18,6 +19,92 @@ export function buildCsvContent(headers: string[], rows: (string | number)[][]):
   return bom + [headerLine, ...bodyLines].join('\r\n');
 }
 
+export function buildXlsxBlob(
+  sheetName: string,
+  headers: string[],
+  rows: (string | number)[][]
+): Blob {
+  const aoa: (string | number)[][] = [headers, ...rows];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+
+  // Auto-fit lebar lajur supaya kemas apabila dibuka dalam Google Sheets / Excel
+  ws['!cols'] = headers.map((h, colIdx) => {
+    let maxLen = String(h).length;
+    for (const row of rows) {
+      const cellLen = String(row[colIdx] ?? '').length;
+      if (cellLen > maxLen) maxLen = cellLen;
+    }
+    return { wch: Math.min(42, Math.max(12, maxLen + 3)) };
+  });
+
+  const wb = XLSX.utils.book_new();
+  const safeSheet = (sheetName || 'SnapStok').replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'SnapStok';
+  XLSX.utils.book_append_sheet(wb, ws, safeSheet);
+
+  const arrayBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  return new Blob([arrayBuffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+}
+
+export function downloadXlsxFile(params: {
+  fileName: string;
+  sheetName?: string;
+  headers: string[];
+  rows: (string | number)[][];
+}): string {
+  const xlsxName = params.fileName.replace(/\.csv$/i, '.xlsx').endsWith('.xlsx')
+    ? params.fileName.replace(/\.csv$/i, '.xlsx')
+    : `${params.fileName}.xlsx`;
+  const blob = buildXlsxBlob(params.sheetName || 'SnapStok', params.headers, params.rows);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = xlsxName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return xlsxName;
+}
+
+export async function shareXlsxForGoogleDrive(params: {
+  fileName: string;
+  title: string;
+  sheetName?: string;
+  headers: string[];
+  rows: (string | number)[][];
+}): Promise<{ mode: 'shared' | 'downloaded'; xlsxName: string }> {
+  const xlsxName = params.fileName.replace(/\.csv$/i, '.xlsx').endsWith('.xlsx')
+    ? params.fileName.replace(/\.csv$/i, '.xlsx')
+    : `${params.fileName}.xlsx`;
+  const blob = buildXlsxBlob(params.sheetName || 'SnapStok', params.headers, params.rows);
+  const file = new File([blob], xlsxName, {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function' &&
+    navigator.canShare({ files: [file] })
+  ) {
+    try {
+      await navigator.share({
+        title: params.title,
+        text: `${params.title} — Fail Excel (.xlsx) penuh data dari SnapStok AI.`,
+        files: [file],
+      });
+      return { mode: 'shared', xlsxName };
+    } catch {
+      // Pengguna batal menu kongsi — muat turun terus ke peranti
+    }
+  }
+
+  downloadXlsxFile(params);
+  return { mode: 'downloaded', xlsxName };
+}
+
 export async function shareOrDownloadCsvForGoogleDrive(params: {
   fileName: string;
   title: string;
@@ -28,7 +115,6 @@ export async function shareOrDownloadCsvForGoogleDrive(params: {
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const file = new File([blob], params.fileName, { type: 'text/csv' });
 
-  // Di telefon Android / iPhone: terus buka menu Kongsi -> pilih Google Drive atau Google Sheets!
   if (
     typeof navigator !== 'undefined' &&
     typeof navigator.share === 'function' &&
@@ -68,8 +154,25 @@ export async function copyTableForGoogleSheets(
   ].join('\n');
 
   try {
-    await navigator.clipboard.writeText(tsv);
-    return true;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(tsv);
+      return true;
+    }
+  } catch {
+    // Fallback textarea copy di bawah
+  }
+
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = tsv;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
   } catch {
     return false;
   }

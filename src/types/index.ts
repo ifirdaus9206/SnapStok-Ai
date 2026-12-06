@@ -89,6 +89,7 @@ export interface InventoryItem {
   cartonCost: number;
   unitCost: number;
   sellingPrice: number;
+  marginPct?: number; // Margin keuntungan khas per produk (cth: 20%, 30%); jika tiada guna margin lalai kedai
   isManualPrice?: boolean;
   previousSellingPrice?: number;
   priceChanged?: boolean;

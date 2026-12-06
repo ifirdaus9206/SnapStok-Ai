@@ -69,13 +69,15 @@ export function InventoryExpiryView() {
   const [showSettingsBox, setShowSettingsBox] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
   const [expiryModalItem, setExpiryModalItem] = useState<InventoryItem | null>(null);
+  const [marginEditingItemId, setMarginEditingItemId] = useState<string | null>(null);
+  const [customMarginDraft, setCustomMarginDraft] = useState('');
 
-  // Settings drafts (Expiry + Margin + Rounding + Low Stock Threshold)
-  const [critDraft, setCritDraft] = useState(expiryThresholds.criticalDays);
-  const [warnDraft, setWarnDraft] = useState(expiryThresholds.warningDays);
-  const [marginDraft, setMarginDraft] = useState(pricingSettings.defaultMarginPct);
+  // Settings drafts (string supaya boleh padam angka dengan bebas tanpa tersekat di 1)
+  const [critDraft, setCritDraft] = useState(String(expiryThresholds.criticalDays));
+  const [warnDraft, setWarnDraft] = useState(String(expiryThresholds.warningDays));
+  const [marginDraft, setMarginDraft] = useState(String(pricingSettings.defaultMarginPct));
   const [roundDraft, setRoundDraft] = useState<RoundingMode>(pricingSettings.roundingMode);
-  const [lowStockDraft, setLowStockDraft] = useState(pricingSettings.lowStockThreshold);
+  const [lowStockDraft, setLowStockDraft] = useState(String(pricingSettings.lowStockThreshold));
 
   // Manual add form state
   const [productName, setProductName] = useState('');
@@ -90,12 +92,13 @@ export function InventoryExpiryView() {
   const [noExpiry, setNoExpiry] = useState(false);
   const [formError, setFormError] = useState('');
 
-  // Edit modal state (includes Carton-to-Unit + Manual/Auto price override!)
+  // Edit modal state (includes Carton-to-Unit + Per-Product Margin % + Manual/Auto price override!)
   const [editName, setEditName] = useState('');
   const [editUnitLabel, setEditUnitLabel] = useState('unit');
-  const [editCartonQty, setEditCartonQty] = useState(1);
-  const [editUnitsPerCarton, setEditUnitsPerCarton] = useState(1);
+  const [editCartonQty, setEditCartonQty] = useState('1');
+  const [editUnitsPerCarton, setEditUnitsPerCarton] = useState('1');
   const [editCartonCost, setEditCartonCost] = useState('');
+  const [editMarginPct, setEditMarginPct] = useState(String(pricingSettings.defaultMarginPct));
   const [editSellingPrice, setEditSellingPrice] = useState('');
   const [editIsManual, setEditIsManual] = useState(false);
   const [editExpiry, setEditExpiry] = useState('');
@@ -246,14 +249,57 @@ export function InventoryExpiryView() {
     setShowAddModal(false);
   };
 
+  const applyItemMargin = (item: InventoryItem, nextMarginPct: number) => {
+    const cleanedPct = Math.max(0, Math.min(300, Math.round(nextMarginPct)));
+    const newSell = calculateAutoSellingPrice(
+      item.unitCost,
+      cleanedPct,
+      pricingSettings.roundingMode
+    );
+    const didChange = Math.abs(newSell - item.sellingPrice) >= 0.01;
+    const prevHist = Array.isArray(item.priceHistory) ? item.priceHistory : [];
+
+    updateInventoryItem(
+      item.id,
+      {
+        marginPct: cleanedPct,
+        sellingPrice: newSell,
+        isManualPrice: false,
+        previousSellingPrice: didChange ? item.sellingPrice : item.previousSellingPrice,
+        priceChanged: didChange || item.priceChanged,
+        priceHistory: didChange
+          ? [
+              {
+                date: new Date().toISOString(),
+                unitCost: item.unitCost,
+                sellingPrice: newSell,
+                note: `Margin khas ${cleanedPct}%`,
+              },
+              ...prevHist.slice(0, 9),
+            ]
+          : prevHist,
+      },
+      `Tukar margin kepada ${cleanedPct}% (${formatRM(newSell)})`
+    );
+    setMarginEditingItemId(null);
+    setCustomMarginDraft('');
+    showToast(
+      `Margin "${item.productName}" ditetapkan ke ${cleanedPct}% → Harga Jual ${formatRM(newSell)}.`,
+      'success'
+    );
+  };
+
   const openEditModal = (item: InventoryItem) => {
     setEditingItem(item);
     setEditError('');
     setEditName(item.productName);
     setEditUnitLabel(item.unitLabel || 'unit');
-    setEditCartonQty(item.cartonQty || 1);
-    setEditUnitsPerCarton(item.unitsPerCarton || 1);
+    setEditCartonQty(String(item.cartonQty || 1));
+    setEditUnitsPerCarton(String(item.unitsPerCarton || 1));
     setEditCartonCost(item.cartonCost > 0 ? item.cartonCost.toFixed(2) : item.unitCost.toFixed(2));
+    setEditMarginPct(
+      String(item.marginPct !== undefined ? item.marginPct : pricingSettings.defaultMarginPct)
+    );
     setEditSellingPrice(item.sellingPrice.toFixed(2));
     setEditIsManual(Boolean(item.isManualPrice));
     setEditExpiry(item.expiryDate || '');
@@ -262,43 +308,46 @@ export function InventoryExpiryView() {
 
   // Live Carton-to-Unit & Auto Price recalculation inside Edit Modal (HJ-04 & HJ-05)
   const editParsedCartonCost = Number(editCartonCost);
-  const editTotalUnits =
-    Math.max(1, Math.round(editCartonQty || 1)) * Math.max(1, Math.round(editUnitsPerCarton || 1));
+  const editCartonQtyNum = Math.max(1, parseInt(editCartonQty, 10) || 1);
+  const editUnitsPerCartonNum = Math.max(1, parseInt(editUnitsPerCarton, 10) || 1);
+  const editMarginNum = Math.max(
+    0,
+    Math.min(300, Number(editMarginPct === '' ? pricingSettings.defaultMarginPct : editMarginPct) || 0)
+  );
+  const editTotalUnits = editCartonQtyNum * editUnitsPerCartonNum;
   const editComputedUnitCost =
     Number.isFinite(editParsedCartonCost) && editParsedCartonCost > 0
-      ? Number(
-          (
-            (editParsedCartonCost * Math.max(1, Math.round(editCartonQty || 1))) /
-            editTotalUnits
-          ).toFixed(2)
-        )
+      ? Number(((editParsedCartonCost * editCartonQtyNum) / editTotalUnits).toFixed(2))
       : 0;
   const editComputedAutoSell = calculateAutoSellingPrice(
     editComputedUnitCost,
-    pricingSettings.defaultMarginPct,
+    editMarginNum,
     pricingSettings.roundingMode
   );
 
   const handleEditCartonOrCostChange = (
-    nextCartonQty: number,
-    nextUnitsPerCarton: number,
-    nextCartonCostStr: string
+    nextCartonQtyStr: string,
+    nextUnitsPerCartonStr: string,
+    nextCartonCostStr: string,
+    nextMarginStr: string = editMarginPct,
+    forceAuto: boolean = false
   ) => {
-    setEditCartonQty(nextCartonQty);
-    setEditUnitsPerCarton(nextUnitsPerCarton);
+    setEditCartonQty(nextCartonQtyStr);
+    setEditUnitsPerCarton(nextUnitsPerCartonStr);
     setEditCartonCost(nextCartonCostStr);
+    setEditMarginPct(nextMarginStr);
+    if (forceAuto) setEditIsManual(false);
 
-    // HJ-04: Jika harga bukan manual, kira semula harga jual serta-merta bila kos/karton berubah!
-    if (!editIsManual) {
+    // HJ-04: Jika harga bukan manual (atau margin diubah), kira semula harga jual serta-merta!
+    if (forceAuto || !editIsManual) {
       const cCost = Number(nextCartonCostStr);
-      const tot = Math.max(1, nextCartonQty) * Math.max(1, nextUnitsPerCarton);
+      const cQty = Math.max(1, parseInt(nextCartonQtyStr, 10) || 1);
+      const uPerC = Math.max(1, parseInt(nextUnitsPerCartonStr, 10) || 1);
+      const mPct = Math.max(0, Math.min(300, Number(nextMarginStr) || 0));
+      const tot = cQty * uPerC;
       if (Number.isFinite(cCost) && cCost > 0) {
-        const uCost = Number(((cCost * Math.max(1, nextCartonQty)) / tot).toFixed(2));
-        const newAuto = calculateAutoSellingPrice(
-          uCost,
-          pricingSettings.defaultMarginPct,
-          pricingSettings.roundingMode
-        );
+        const uCost = Number(((cCost * cQty) / tot).toFixed(2));
+        const newAuto = calculateAutoSellingPrice(uCost, mPct, pricingSettings.roundingMode);
         setEditSellingPrice(newAuto.toFixed(2));
       }
     }
@@ -329,11 +378,12 @@ export function InventoryExpiryView() {
     updateInventoryItem(editingItem.id, {
       productName: editName.trim(),
       unitLabel: editUnitLabel,
-      cartonQty: Math.max(1, Math.round(editCartonQty)),
-      unitsPerCarton: Math.max(1, Math.round(editUnitsPerCarton)),
+      cartonQty: editCartonQtyNum,
+      unitsPerCarton: editUnitsPerCartonNum,
       totalUnits: editTotalUnits,
       cartonCost: Number(editParsedCartonCost.toFixed(2)),
       unitCost: editComputedUnitCost,
+      marginPct: editIsManual ? editingItem.marginPct : editMarginNum,
       sellingPrice: Number(finalSell.toFixed(2)),
       isManualPrice: editIsManual,
       previousSellingPrice: didChange ? editingItem.sellingPrice : editingItem.previousSellingPrice,
@@ -344,7 +394,7 @@ export function InventoryExpiryView() {
               date: new Date().toISOString(),
               unitCost: editComputedUnitCost,
               sellingPrice: Number(finalSell.toFixed(2)),
-              note: editIsManual ? 'Sunting manual' : 'Kira semula auto',
+              note: editIsManual ? 'Sunting manual' : `Auto (${editMarginNum}%)`,
             },
             ...prevHist.slice(0, 9),
           ]
@@ -512,11 +562,11 @@ export function InventoryExpiryView() {
           <button
             type="button"
             onClick={() => {
-              setCritDraft(expiryThresholds.criticalDays);
-              setWarnDraft(expiryThresholds.warningDays);
-              setMarginDraft(pricingSettings.defaultMarginPct);
+              setCritDraft(String(expiryThresholds.criticalDays));
+              setWarnDraft(String(expiryThresholds.warningDays));
+              setMarginDraft(String(pricingSettings.defaultMarginPct));
               setRoundDraft(pricingSettings.roundingMode);
-              setLowStockDraft(pricingSettings.lowStockThreshold);
+              setLowStockDraft(String(pricingSettings.lowStockThreshold));
               setShowSettingsBox((v) => !v);
             }}
             aria-label="Tetapan Margin, Pembundaran & Luput"
@@ -537,11 +587,10 @@ export function InventoryExpiryView() {
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Margin Lalai (%)</label>
                 <input
-                  type="number"
-                  min={0}
-                  max={300}
+                  type="text"
+                  inputMode="numeric"
                   value={marginDraft}
-                  onChange={(e) => setMarginDraft(Math.max(0, Number(e.target.value) || 0))}
+                  onChange={(e) => setMarginDraft(e.target.value.replace(/[^0-9]/g, ''))}
                   className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white font-bold"
                 />
               </div>
@@ -562,11 +611,10 @@ export function InventoryExpiryView() {
                   Ambang Stok Rendah (unit)
                 </label>
                 <input
-                  type="number"
-                  min={1}
-                  max={500}
+                  type="text"
+                  inputMode="numeric"
                   value={lowStockDraft}
-                  onChange={(e) => setLowStockDraft(Math.max(1, Number(e.target.value) || 1))}
+                  onChange={(e) => setLowStockDraft(e.target.value.replace(/[^0-9]/g, ''))}
                   className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white font-bold"
                 />
               </div>
@@ -576,22 +624,20 @@ export function InventoryExpiryView() {
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Luput Kritikal (hari)</label>
                 <input
-                  type="number"
-                  min={1}
-                  max={90}
+                  type="text"
+                  inputMode="numeric"
                   value={critDraft}
-                  onChange={(e) => setCritDraft(Math.max(1, Number(e.target.value) || 1))}
+                  onChange={(e) => setCritDraft(e.target.value.replace(/[^0-9]/g, ''))}
                   className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white font-bold"
                 />
               </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Luput Amaran (hari)</label>
                 <input
-                  type="number"
-                  min={2}
-                  max={365}
+                  type="text"
+                  inputMode="numeric"
                   value={warnDraft}
-                  onChange={(e) => setWarnDraft(Math.max(2, Number(e.target.value) || 2))}
+                  onChange={(e) => setWarnDraft(e.target.value.replace(/[^0-9]/g, ''))}
                   className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white font-bold"
                 />
               </div>
@@ -601,13 +647,16 @@ export function InventoryExpiryView() {
                   onClick={() => {
                     setPricingSettings(
                       {
-                        defaultMarginPct: marginDraft,
+                        defaultMarginPct: Math.max(0, Math.min(300, parseInt(marginDraft, 10) || 25)),
                         roundingMode: roundDraft,
-                        lowStockThreshold: lowStockDraft,
+                        lowStockThreshold: Math.max(1, Math.min(500, parseInt(lowStockDraft, 10) || 5)),
                       },
                       true
                     );
-                    setExpiryThresholds({ criticalDays: critDraft, warningDays: warnDraft });
+                    setExpiryThresholds({
+                      criticalDays: Math.max(1, Math.min(90, parseInt(critDraft, 10) || 7)),
+                      warningDays: Math.max(2, Math.min(365, parseInt(warnDraft, 10) || 30)),
+                    });
                     setShowSettingsBox(false);
                   }}
                   className="w-full min-h-[40px] px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
@@ -801,18 +850,99 @@ export function InventoryExpiryView() {
                   </div>
                 </div>
 
-                {/* Gross Profit Line */}
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
-                  <span>
-                    Untung Kasar:{' '}
-                    <strong className={profit.isLoss ? 'text-red-700' : 'text-emerald-800'}>
-                      {formatRM(profit.profitRm)} ({profit.marginPct}%)
-                    </strong>
-                  </span>
-                  {item.previousSellingPrice !== undefined && item.priceChanged && (
-                    <span className="text-[11px] font-semibold text-blue-700">
-                      Asal: {formatRM(item.previousSellingPrice)}
-                    </span>
+                {/* Gross Profit Line + Inline Per-Product Margin Selector */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span>
+                        Untung Kasar:{' '}
+                        <strong className={profit.isLoss ? 'text-red-700' : 'text-emerald-800'}>
+                          {formatRM(profit.profitRm)} ({profit.marginPct}%)
+                        </strong>
+                      </span>
+                      {item.unitCost > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (marginEditingItemId === item.id) {
+                              setMarginEditingItemId(null);
+                            } else {
+                              setMarginEditingItemId(item.id);
+                              setCustomMarginDraft(
+                                String(
+                                  item.marginPct !== undefined
+                                    ? item.marginPct
+                                    : pricingSettings.defaultMarginPct
+                                )
+                              );
+                            }
+                          }}
+                          className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition"
+                        >
+                          {marginEditingItemId === item.id
+                            ? 'Tutup'
+                            : `Margin ${item.marginPct ?? pricingSettings.defaultMarginPct}% ✎`}
+                        </button>
+                      )}
+                    </div>
+                    {item.previousSellingPrice !== undefined && item.priceChanged && (
+                      <span className="text-[11px] font-semibold text-blue-700">
+                        Asal: {formatRM(item.previousSellingPrice)}
+                      </span>
+                    )}
+                  </div>
+
+                  {marginEditingItemId === item.id && item.unitCost > 0 && (
+                    <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-2.5 space-y-2 text-xs">
+                      <p className="font-bold text-emerald-950 text-[11px]">
+                        Pilih margin keuntungan khas untuk produk ini:
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[10, 15, 20, 25, 30, 35, 40].map((pct) => {
+                          const isSelected =
+                            (item.marginPct ?? pricingSettings.defaultMarginPct) === pct &&
+                            !item.isManualPrice;
+                          return (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() => applyItemMargin(item, pct)}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-extrabold transition ${
+                                isSelected
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-white text-slate-800 border border-slate-200 hover:border-emerald-400'
+                              }`}
+                            >
+                              {pct}%
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="flex items-center gap-1.5 pt-0.5">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={customMarginDraft}
+                          onChange={(e) =>
+                            setCustomMarginDraft(e.target.value.replace(/[^0-9]/g, ''))
+                          }
+                          placeholder="Taip % sendiri (cth: 28)"
+                          className="flex-1 min-h-[34px] px-2.5 rounded-lg border border-slate-300 bg-white font-bold text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const val = parseInt(customMarginDraft, 10);
+                            if (Number.isFinite(val) && val >= 0) {
+                              applyItemMargin(item, val);
+                            }
+                          }}
+                          className="min-h-[34px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs"
+                        >
+                          Guna %
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </div>
 
@@ -1092,12 +1222,12 @@ export function InventoryExpiryView() {
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Karton</label>
                   <input
-                    type="number"
-                    min={1}
+                    type="text"
+                    inputMode="numeric"
                     value={editCartonQty}
                     onChange={(e) =>
                       handleEditCartonOrCostChange(
-                        Math.max(1, Number(e.target.value) || 1),
+                        e.target.value.replace(/[^0-9]/g, ''),
                         editUnitsPerCarton,
                         editCartonCost
                       )
@@ -1110,13 +1240,13 @@ export function InventoryExpiryView() {
                     Unit/Karton
                   </label>
                   <input
-                    type="number"
-                    min={1}
+                    type="text"
+                    inputMode="numeric"
                     value={editUnitsPerCarton}
                     onChange={(e) =>
                       handleEditCartonOrCostChange(
                         editCartonQty,
-                        Math.max(1, Number(e.target.value) || 1),
+                        e.target.value.replace(/[^0-9]/g, ''),
                         editCartonCost
                       )
                     }
@@ -1136,6 +1266,55 @@ export function InventoryExpiryView() {
                       </option>
                     ))}
                   </select>
+                </div>
+              </div>
+
+              {/* Per-Product Margin % Selector */}
+              <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-emerald-950">
+                    Margin Untung Produk Ini (%)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={editMarginPct}
+                    onChange={(e) =>
+                      handleEditCartonOrCostChange(
+                        editCartonQty,
+                        editUnitsPerCarton,
+                        editCartonCost,
+                        e.target.value.replace(/[^0-9]/g, ''),
+                        true
+                      )
+                    }
+                    className="w-20 min-h-[34px] px-2.5 rounded-lg border border-emerald-300 bg-white font-extrabold text-xs text-center text-emerald-900"
+                    placeholder="25"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[15, 20, 25, 30, 35, 40].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() =>
+                        handleEditCartonOrCostChange(
+                          editCartonQty,
+                          editUnitsPerCarton,
+                          editCartonCost,
+                          String(pct),
+                          true
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                        !editIsManual && Number(editMarginPct) === pct
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white text-slate-700 border border-slate-200 hover:border-emerald-400'
+                      }`}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
                 </div>
               </div>
 
