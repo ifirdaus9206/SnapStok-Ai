@@ -13,7 +13,8 @@ interface GeminiRawItem {
 }
 
 interface GeminiGatekeeperOutput {
-  isValidReceipt: boolean;
+  isReadableProductList?: boolean;
+  isValidReceipt?: boolean;
   rejectionType?: 'non_receipt' | 'blurry' | 'none';
   rejectionReason?: string;
   supplierName?: string;
@@ -156,37 +157,33 @@ async function callGeminiGatekeeper(
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  const prompt = `Anda ialah AI Gatekeeper & Pakar OCR Resit / Nota Penghantaran (DO) / Rekod Tambah Stok Kedai Runcit Malaysia (SnapStok AI).
+  const prompt = `Anda ialah Pakar OCR Dokumen Stok & Resit Kedai Runcit Malaysia (SnapStok AI).
 
-TUGAS 1 (AI GATEKEEPER — PERATURAN LONGGAR UNTUK DOKUMEN STOK):
-TERIMA ("isValidReceipt": true) SEMUA dokumen berikut:
-- Resit pembelian, bil tunai, atau invois pembekal (ada harga).
-- Nota Penghantaran (Delivery Order / DO), Slip Tambah Stok, Rekod Inventori, atau senarai barang bercetak/bertulis tangan — WALAUPUN TIADA HARGA / TIADA JUMLAH RM! (Jangan sesekali tolak dokumen stok hanya kerana tiada maklumat harga atau bayaran!).
+TUGAS 1 (SEMAKAN GAMBAR BOLEH BACA):
+Tetapkan "isReadableProductList": true bagi SEMUA gambar yang mengandungi teks senarai barang yang boleh dibaca, termasuk:
+- Resit pembelian / bil tunai / invois (ada harga)
+- Rekod inventori / slip tambah stok / nota penghantaran (DO) / senarai barang bercetak atau bertulis tangan WALAUPUN TIADA HARGA, TIADA RM, ATAU TIADA BAYARAN!
 
-HANYA TOLAK ("isValidReceipt": false) jika:
-- Gambar BUKAN dokumen/senarai barang langsung (contoh: dinding, meja kosong, muka/selfie, pemandangan, foto barangan tanpa senarai teks) -> "rejectionType": "non_receipt".
-- Gambar terlalu kabur, gelap, terpotong atau teks nama barang LANGSUNG tidak dapat dibaca -> "rejectionType": "blurry".
+Tetapkan "isReadableProductList": false HANYA jika:
+- Gambar tiada teks senarai barang langsung (dinding, lantai, selfie, pemandangan, meja kosong) -> "rejectionType": "non_receipt".
+- Gambar terlalu kabur/gelap sehingga teks nama barang langsung tidak boleh dibaca -> "rejectionType": "blurry".
 
-TUGAS 2 (EKSTRAK 100% ITEM SEBENAR + PENUKAR KARTON KE UNIT RUNCIT):
-Jika sah dan boleh dibaca, set "isValidReceipt": true, "rejectionType": "none", dan ekstrak SEMUA baris barang SEBENAR yang tertera pada dokumen (JANGAN reka item yang tiada pada dokumen!):
-- supplierName: nama kedai/pembekal/pemborong seperti tercetak pada kepala dokumen (JANGAN masukkan nombor resit sahaja sebagai nama pembekal!)
-- receiptNo: nombor resit/invois/DO (jika tiada, guna "")
-- receiptDate: tarikh sebenar pada dokumen format YYYY-MM-DD (tarikh hari ini ialah "${today}"; jika tiada tarikh pada dokumen guna "${today}")
-- totalAmount: jumlah keseluruhan bayaran dalam RM (jika dokumen tiada harga, set 0)
-- items: tatasusunan semua barang pada dokumen, setiap satu mengandungi:
-  - productName: nama sebenar barang pada dokumen
+TUGAS 2 (EKSTRAK SEMUA BARANG):
+Jika "isReadableProductList": true, ekstrak SEMUA baris barang SEBENAR yang tertera pada gambar:
+- supplierName: nama kedai/pembekal pada kepala dokumen (cth: "KEDAI RUNCIT HARMONI")
+- receiptNo: nombor resit/DO jika ada, jika tiada guna ""
+- receiptDate: tarikh pada dokumen format YYYY-MM-DD (jika tiada, guna "${today}")
+- totalAmount: jumlah RM jika ada; jika dokumen tiada harga, set 0
+- items: senarai semua barang, setiap satu mengandungi:
+  - productName: nama barang sebenar
   - category: pilih satu ("Minuman", "Makanan Segera", "Barangan Dapur", "Roti & Bakeri", "Penjagaan Diri", "Barangan Runcit")
-  - cartonQty: bilangan kuantiti/karton/paket/botol/papan yang tertera (nombor bulat >= 1)
-  - unitsPerCarton: bilangan unit runcit di dalam 1 karton/ikat/dozen/tray:
-    * Jika tertulis "24x200ml", "CTN 24", "x24", "24's" -> 24
-    * Jika tertulis "12x", "DOZ", "12's" -> 12
-    * Jika tertulis "48x" -> 48
-    * Jika sudah dinyatakan dalam unit runcit terus (contoh: "20 PAKET", "30 BOTOL", "50 PAPAN", "40 TIN", "15 UNIT") -> set cartonQty = 20 (atau 30, 50, 40, 15) dan unitsPerCarton = 1!
-  - unitLabel: pilih satu sahaja ("unit", "pek", "kotak", "tin", "botol", "bungkus", "buku", "biji", "papan")
-  - cartonCost: harga kos bagi 1 karton/unit dalam RM. JIKA DOKUMEN TIADA HARGA, set 0!
-  - expiryDate: format YYYY-MM-DD jika tercatat pada dokumen, jika tiada biarkan ""
+  - cartonQty: bilangan kuantiti/karton/paket/botol/papan/tin/bungkus/unit yang tertera (nombor bulat >= 1)
+  - unitsPerCarton: bilangan unit dalam 1 karton (jika "24x", "CTN 24" -> 24; jika "12x", "DOZ" -> 12; jika sudah ditulis unit terus seperti "20 PAKET", "30 BOTOL", "50 PAPAN", "40 TIN" -> set cartonQty = angka tersebut dan unitsPerCarton = 1)
+  - unitLabel: pilih satu ("unit", "pek", "kotak", "tin", "botol", "bungkus", "buku", "biji", "papan")
+  - cartonCost: harga kos bagi 1 karton/unit dalam RM; jika dokumen tiada harga, set 0
+  - expiryDate: YYYY-MM-DD jika ada, jika tiada ""
 
-Pulangkan JSON SAH SAHAJA tanpa sebarang teks lain atau markdown.`;
+Pulangkan JSON SAH SAHAJA tanpa markdown.`;
 
   for (const model of GEMINI_MODELS) {
     try {
@@ -217,7 +214,7 @@ export async function analyzeReceiptWithGatekeeper(params: {
       approved: false,
       status: 'rejected_duplicate',
       reason:
-        'Resit berganda dikesan! Gambar resit ini sudah pernah diimbas dan dimasukkan ke dalam stok anda. Kuota imbasan tidak ditolak.',
+        'Resit berganda dikesan! Gambar ini sudah pernah diimbas dan dimasukkan ke dalam stok anda. Kuota imbasan tidak ditolak.',
       quotaDeducted: false,
       imageHash,
     };
@@ -230,13 +227,19 @@ export async function analyzeReceiptWithGatekeeper(params: {
       approved: false,
       status: 'rejected_blurry',
       reason:
-        'Enjin AI tidak dapat membaca gambar resit buat masa ini. Sila pastikan gambar jelas dan cuba sebentar lagi. Kuota imbasan anda TIDAK ditolak.',
+        'Enjin AI tidak dapat membaca gambar buat masa ini. Sila pastikan gambar jelas dan cuba sebentar lagi. Kuota imbasan anda TIDAK ditolak.',
       quotaDeducted: false,
       imageHash,
     };
   }
 
-  if (!parsed.isValidReceipt) {
+  const items = buildLineItems(parsed.items || []);
+  const isAccepted =
+    parsed.isReadableProductList === true ||
+    parsed.isValidReceipt === true ||
+    items.length > 0;
+
+  if (!isAccepted) {
     const status =
       parsed.rejectionType === 'blurry' ? 'rejected_blurry' : 'rejected_non_receipt';
     return {
@@ -244,13 +247,12 @@ export async function analyzeReceiptWithGatekeeper(params: {
       status,
       reason:
         parsed.rejectionReason ||
-        'Gambar ditolak oleh AI Gatekeeper kerana bukan resit pembekal yang jelas. Kuota imbasan anda TIDAK ditolak.',
+        'Gambar ditolak oleh AI Gatekeeper kerana bukan dokumen senarai barang/resit yang boleh dibaca. Kuota imbasan anda TIDAK ditolak.',
       quotaDeducted: false,
       imageHash,
     };
   }
 
-  const items = buildLineItems(parsed.items || []);
   if (items.length === 0) {
     return {
       approved: false,
