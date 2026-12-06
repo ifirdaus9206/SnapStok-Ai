@@ -21,6 +21,11 @@ import {
   SubscriptionEvaluation,
 } from '@/lib/plans';
 import {
+  calculateAutoSellingPrice,
+  DEFAULT_PRICING_SETTINGS,
+  PricingSettings,
+} from '@/lib/pricing';
+import {
   getInitialDemoBuku555,
   getInitialDemoInventory,
   getInitialDemoReceipts,
@@ -38,6 +43,7 @@ interface PersistedState {
   paymentHistory?: PaymentHistoryRecord[];
   scanFailureLogs?: ScanFailureLog[];
   expiryThresholds?: ExpiryThresholds;
+  pricingSettings?: PricingSettings;
   onboardingDismissed?: boolean;
 }
 
@@ -51,6 +57,7 @@ interface StoreContextValue {
   paymentHistory: PaymentHistoryRecord[];
   scanFailureLogs: ScanFailureLog[];
   expiryThresholds: ExpiryThresholds;
+  pricingSettings: PricingSettings;
   onboardingDismissed: boolean;
   hasDemoData: boolean;
   toast: { type: 'success' | 'info' | 'warning'; message: string } | null;
@@ -74,6 +81,7 @@ interface StoreContextValue {
   updateInventoryItem: (id: string, patch: Partial<InventoryItem>) => void;
   deleteInventoryItem: (id: string) => void;
   setExpiryThresholds: (next: ExpiryThresholds) => void;
+  setPricingSettings: (next: PricingSettings, recalculateAutoItems?: boolean) => void;
   dismissOnboarding: () => void;
   addBuku555Entry: (entry: {
     customerName: string;
@@ -110,6 +118,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     criticalDays: 7,
     warningDays: 30,
   });
+  const [pricingSettings, setPricingSettingsState] = useState<PricingSettings>(
+    DEFAULT_PRICING_SETTINGS
+  );
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'info' | 'warning'; message: string } | null>(
     null
@@ -168,6 +179,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             warningDays: Math.max(2, Number(parsed.expiryThresholds.warningDays) || 30),
           });
         }
+        if (parsed.pricingSettings) {
+          setPricingSettingsState({
+            defaultMarginPct: Math.max(0, Number(parsed.pricingSettings.defaultMarginPct) || 25),
+            roundingMode: parsed.pricingSettings.roundingMode || 'nearest_5sen',
+            lowStockThreshold: Math.max(1, Number(parsed.pricingSettings.lowStockThreshold) || 5),
+          });
+        }
         setOnboardingDismissed(Boolean(parsed.onboardingDismissed));
       }
     } catch {
@@ -189,6 +207,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         paymentHistory,
         scanFailureLogs,
         expiryThresholds,
+        pricingSettings,
         onboardingDismissed,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -204,6 +223,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     paymentHistory,
     scanFailureLogs,
     expiryThresholds,
+    pricingSettings,
     onboardingDismissed,
   ]);
 
@@ -388,9 +408,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const nextInventory = [...inventory];
 
     params.items.forEach((it, index) => {
+      const autoSell = calculateAutoSellingPrice(
+        it.unitCost,
+        pricingSettings.defaultMarginPct,
+        pricingSettings.roundingMode
+      );
       totalUnitsAdded += it.totalUnits;
       totalModal += it.unitCost * it.totalUnits;
-      estRevenue += it.sellingPrice * it.totalUnits;
+      estRevenue += autoSell * it.totalUnits;
 
       const key = normalizeProductKey(it.productName);
       const existingIdx = nextInventory.findIndex(
@@ -405,15 +430,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           const pct = Number(
             (((it.unitCost - existing.unitCost) / existing.unitCost) * 100).toFixed(1)
           );
-          const suggested = Number((it.unitCost * 1.25).toFixed(2));
           priceAlerts.push({
             productName: it.productName,
             oldUnitCost: existing.unitCost,
             newUnitCost: it.unitCost,
             percentIncrease: pct,
-            suggestedSellingPrice: suggested,
+            suggestedSellingPrice: autoSell,
           });
         }
+
+        const nextSellingPrice = existing.isManualPrice ? existing.sellingPrice : autoSell;
+        const didPriceChange =
+          Math.abs(nextSellingPrice - existing.sellingPrice) >= 0.01 ||
+          Math.abs(it.unitCost - existing.unitCost) >= 0.01;
+        const prevHistory = Array.isArray(existing.priceHistory) ? existing.priceHistory : [];
 
         nextInventory[existingIdx] = {
           ...existing,
@@ -424,7 +454,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           totalUnits: existing.totalUnits + it.totalUnits,
           cartonCost: it.cartonCost,
           unitCost: it.unitCost,
-          sellingPrice: Math.max(existing.sellingPrice, it.sellingPrice),
+          sellingPrice: nextSellingPrice,
+          previousSellingPrice: didPriceChange ? existing.sellingPrice : existing.previousSellingPrice,
+          priceChanged: didPriceChange || existing.priceChanged,
+          priceHistory: didPriceChange
+            ? [
+                {
+                  date: now,
+                  unitCost: it.unitCost,
+                  sellingPrice: nextSellingPrice,
+                  note: `Imbasan ${params.receiptNo}`,
+                },
+                ...prevHistory.slice(0, 9),
+              ]
+            : prevHistory,
           expiryDate: it.expiryDate || existing.expiryDate,
           updatedAt: now,
         };
@@ -442,9 +485,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           unitLabel: it.unitLabel,
           cartonCost: it.cartonCost,
           unitCost: it.unitCost,
-          sellingPrice: it.sellingPrice,
+          sellingPrice: autoSell,
+          isManualPrice: false,
+          priceChanged: false,
+          priceHistory: [
+            {
+              date: now,
+              unitCost: it.unitCost,
+              sellingPrice: autoSell,
+              note: `Imbasan awal ${params.receiptNo}`,
+            },
+          ],
           expiryDate: it.expiryDate,
-          lowStockThreshold: Math.max(5, Math.round(it.unitsPerCarton * 0.25)),
+          noExpiry: false,
+          lowStockThreshold: pricingSettings.lowStockThreshold,
           updatedAt: now,
           isDemo: false,
         });
@@ -474,10 +528,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addInventoryItem = (item: Omit<InventoryItem, 'id' | 'updatedAt'>) => {
+    const now = new Date().toISOString();
     const newItem: InventoryItem = {
       ...item,
       id: `inv-${Date.now()}`,
-      updatedAt: new Date().toISOString(),
+      priceHistory: [
+        {
+          date: now,
+          unitCost: item.unitCost,
+          sellingPrice: item.sellingPrice,
+          note: 'Tambah manual',
+        },
+      ],
+      updatedAt: now,
       isDemo: false,
     };
     setInventory((prev) => [newItem, ...prev]);
@@ -501,7 +564,51 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const criticalDays = Math.max(1, Math.min(90, Math.round(next.criticalDays) || 7));
     const warningDays = Math.max(criticalDays + 1, Math.min(365, Math.round(next.warningDays) || 30));
     setExpiryThresholdsState({ criticalDays, warningDays });
-    showToast(`Tetapan amaran tarikh luput dikemas kini (Kritikal ≤ ${criticalDays} hari, Amaran ≤ ${warningDays} hari).`, 'success');
+    showToast(
+      `Tetapan amaran tarikh luput dikemas kini (Kritikal ≤ ${criticalDays} hari, Amaran ≤ ${warningDays} hari).`,
+      'success'
+    );
+  };
+
+  const setPricingSettings = (next: PricingSettings, recalculateAutoItems = true) => {
+    const defaultMarginPct = Math.max(0, Math.min(300, Number(next.defaultMarginPct) || 0));
+    const lowStockThreshold = Math.max(1, Math.min(500, Math.round(next.lowStockThreshold) || 5));
+    const cleaned: PricingSettings = {
+      defaultMarginPct,
+      roundingMode: next.roundingMode || 'nearest_5sen',
+      lowStockThreshold,
+    };
+    setPricingSettingsState(cleaned);
+
+    if (recalculateAutoItems) {
+      const now = new Date().toISOString();
+      setInventory((prev) =>
+        prev.map((item) => {
+          if (item.isManualPrice) {
+            return { ...item, lowStockThreshold };
+          }
+          const newSell = calculateAutoSellingPrice(
+            item.unitCost,
+            cleaned.defaultMarginPct,
+            cleaned.roundingMode
+          );
+          const changed = Math.abs(newSell - item.sellingPrice) >= 0.01;
+          return {
+            ...item,
+            sellingPrice: newSell,
+            previousSellingPrice: changed ? item.sellingPrice : item.previousSellingPrice,
+            priceChanged: changed || item.priceChanged,
+            lowStockThreshold,
+            updatedAt: now,
+          };
+        })
+      );
+    }
+
+    showToast(
+      `Tetapan harga dikemas kini: Margin ${defaultMarginPct}%, Ambang Stok Rendah ≤ ${lowStockThreshold} unit.`,
+      'success'
+    );
   };
 
   const addBuku555Entry = (entry: {
@@ -696,6 +803,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         paymentHistory,
         scanFailureLogs,
         expiryThresholds,
+        pricingSettings,
         onboardingDismissed,
         hasDemoData,
         toast,
@@ -711,6 +819,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         updateInventoryItem,
         deleteInventoryItem,
         setExpiryThresholds,
+        setPricingSettings,
         dismissOnboarding: () => setOnboardingDismissed(true),
         addBuku555Entry,
         recordBuku555Payment,

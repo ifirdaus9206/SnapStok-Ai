@@ -44,7 +44,8 @@ function buildLineItems(rawItems: GeminiRawItem[]): ScannedLineItem[] {
       const cartonCost = Math.max(0, Number(item.cartonCost) || 0);
       const unitCost =
         totalUnits > 0 ? Number(((cartonCost * cartonQty) / totalUnits).toFixed(2)) : 0;
-      const sellingPrice = Number((unitCost * 1.25).toFixed(2));
+      // Bundar 5 sen terdekat (Tunai BNM) pada margin lalai 25%
+      const sellingPrice = Number((Math.round(unitCost * 1.25 * 20) / 20).toFixed(2));
 
       return {
         id: `scan-item-${Date.now()}-${idx}`,
@@ -53,7 +54,7 @@ function buildLineItems(rawItems: GeminiRawItem[]): ScannedLineItem[] {
         cartonQty,
         unitsPerCarton,
         totalUnits,
-        unitLabel: String(item.unitLabel || 'unit').trim(),
+        unitLabel: String(item.unitLabel || 'unit').trim().toLowerCase(),
         cartonCost: Number(cartonCost.toFixed(2)),
         unitCost,
         sellingPrice,
@@ -162,19 +163,24 @@ Periksa gambar ini dengan teliti:
 - Jika gambar BUKAN resit, bil, atau invois pembelian barang (contoh: dinding, lantai, muka/selfie, produk semata-mata, skrin kosong, pemandangan), set "isValidReceipt": false, "rejectionType": "non_receipt", dan berikan "rejectionReason" jelas dalam Bahasa Melayu.
 - Jika gambar terlalu kabur, gelap, terpotong atau nama barang/harga tidak dapat dibaca dengan yakin, set "isValidReceipt": false, "rejectionType": "blurry", dan berikan "rejectionReason" jelas dalam Bahasa Melayu.
 
-TUGAS 2 (EKSTRAK 100% ITEM SEBENAR DARI RESIT + PENUKAR KARTON KE UNIT RUNCIT):
+TUGAS 2 (EKSTRAK 100% ITEM SEBENAR + PENUKAR KARTON KE UNIT RUNCIT):
 Jika resit sah dan boleh dibaca, set "isValidReceipt": true, "rejectionType": "none", dan ekstrak SEMUA baris barang SEBENAR yang tertera pada resit (JANGAN reka item yang tiada pada resit!):
-- supplierName: nama kedai/pembekal/pemborong seperti tercetak pada resit
+- supplierName: nama kedai/pembekal/pemborong seperti tercetak pada kepala resit (JANGAN masukkan nombor resit sahaja sebagai nama pembekal!)
 - receiptNo: nombor resit/invois/bil (jika tiada, guna "")
-- receiptDate: tarikh resit format YYYY-MM-DD (jika tiada, guna "${today}")
+- receiptDate: tarikh sebenar pada resit format YYYY-MM-DD (tarikh hari ini ialah "${today}". Pastikan baca tahun dengan tepat, jangan keliru 2026 dengan 2023; jika tiada tarikh pada resit guna "${today}")
 - totalAmount: jumlah keseluruhan bayaran dalam RM (nombor)
 - items: tatasusunan semua barang pada resit, setiap satu mengandungi:
   - productName: nama sebenar barang pada resit
   - category: pilih satu ("Minuman", "Makanan Segera", "Barangan Dapur", "Roti & Bakeri", "Penjagaan Diri", "Barangan Runcit")
   - cartonQty: bilangan karton/kotak/unit borong yang dibeli (nombor bulat >= 1)
-  - unitsPerCarton: bilangan unit runcit di dalam 1 karton/ikat/dozen (contoh: jika tertulis "24x200ml", "CTN 24", "x24" -> 24; "DOZ" -> 12; jika beli unit runcit biasa -> 1)
-  - unitLabel: label unit runcit ("tin", "kotak", "pek", "botol", "buku", "biji", "unit")
-  - cartonCost: harga kos SEUNIT KARTON (atau harga seunit jika unitsPerCarton=1) dalam RM. Pastikan cartonQty * cartonCost bersamaan jumlah harga baris tersebut pada resit!
+  - unitsPerCarton: SANGAT PENTING! Bilangan unit runcit di dalam 1 karton/ikat/dozen/tray:
+    * Jika tertulis "24x200ml", "CTN 24", "x24", "24's", "24 tin/kotak" -> 24
+    * Jika tertulis "12x", "DOZ", "12's", "12 pek" -> 12
+    * Jika tertulis "48x", "48 tin" -> 48
+    * Jika tertulis "30 trays" atau "30's" -> 30
+    * Jika pembelian unit runcit biasa (bukan karton borong) -> 1
+  - unitLabel: pilih satu sahaja ("unit", "pek", "kotak", "tin", "botol", "bungkus", "buku", "biji", "papan")
+  - cartonCost: harga kos bagi 1 KARTON (atau 1 unit jika unitsPerCarton=1) dalam RM. Pastikan cartonQty * cartonCost = jumlah harga baris tersebut pada resit!
   - expiryDate: format YYYY-MM-DD jika tercatat pada resit, jika tiada biarkan ""
 
 Pulangkan JSON SAH SAHAJA tanpa sebarang teks lain atau markdown.`;
@@ -203,7 +209,6 @@ export async function analyzeReceiptWithGatekeeper(params: {
     : params.imageBase64;
   const imageHash = sha256Base64(base64Clean);
 
-  // 1. Anti-Resit Berganda (Semak Hash Gambar dahulu — 0 kuota ditolak)
   if (params.existingHashes.includes(imageHash)) {
     return {
       approved: false,
@@ -215,7 +220,6 @@ export async function analyzeReceiptWithGatekeeper(params: {
     };
   }
 
-  // 2. AI Gatekeeper + OCR Sebenar daripada Gambar Resit
   const { output: parsed } = await callGeminiGatekeeper(base64Clean, params.mimeType);
 
   if (!parsed) {
@@ -229,7 +233,6 @@ export async function analyzeReceiptWithGatekeeper(params: {
     };
   }
 
-  // 3. Jika ditolak oleh AI Gatekeeper (dinding / bukan resit / kabur) -> JANGAN tolak kuota!
   if (!parsed.isValidReceipt) {
     const status =
       parsed.rejectionType === 'blurry' ? 'rejected_blurry' : 'rejected_non_receipt';
@@ -256,13 +259,16 @@ export async function analyzeReceiptWithGatekeeper(params: {
     };
   }
 
-  const supplierName = (parsed.supplierName || 'Pembekal Runcit').trim();
   const receiptNo = (parsed.receiptNo || `RESIT-${Date.now().toString().slice(-5)}`).trim();
+  const rawSupplier = (parsed.supplierName || '').trim();
+  const supplierName =
+    rawSupplier && !/^\d+$/.test(rawSupplier)
+      ? rawSupplier
+      : `Pembekal (${receiptNo})`;
   const receiptDate = parsed.receiptDate || new Date().toISOString().slice(0, 10);
   const computedTotal = items.reduce((sum, it) => sum + it.cartonCost * it.cartonQty, 0);
   const totalAmount = Number((Number(parsed.totalAmount) || computedTotal).toFixed(2));
 
-  // 4. Anti-Resit Berganda (Semak Cap Jari Pembekal + No Resit + Tarikh + Jumlah)
   const receiptFingerprint = createReceiptFingerprint(
     supplierName,
     receiptNo,

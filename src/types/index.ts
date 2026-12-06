@@ -56,6 +56,13 @@ export interface ReceiptRecord {
   isDemo?: boolean;
 }
 
+export interface InventoryPriceHistoryEntry {
+  date: string;
+  unitCost: number;
+  sellingPrice: number;
+  note: string;
+}
+
 export interface InventoryItem {
   id: string;
   receiptId?: string;
@@ -69,7 +76,12 @@ export interface InventoryItem {
   cartonCost: number;
   unitCost: number;
   sellingPrice: number;
+  isManualPrice?: boolean;
+  previousSellingPrice?: number;
+  priceChanged?: boolean;
+  priceHistory?: InventoryPriceHistoryEntry[];
   expiryDate: string; // YYYY-MM-DD or ''
+  noExpiry?: boolean; // Produk tidak luput (cth: tisu, tin, barangan kering)
   lowStockThreshold: number;
   updatedAt: string;
   isDemo?: boolean;
