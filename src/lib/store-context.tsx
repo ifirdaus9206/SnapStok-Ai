@@ -74,6 +74,7 @@ interface StoreContextValue {
     receiptFingerprint: string;
     items: ScannedLineItem[];
   }) => ScanImportSummary;
+  updateReceiptDate: (receiptId: string, newDate: string) => void;
   deductScanQuotaOnly: () => void;
   addScanFailureLog: (log: Omit<ScanFailureLog, 'id' | 'timestamp'>) => void;
   clearScanFailureLogs: () => void;
@@ -510,6 +511,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     const estProfit = Math.max(0, Number((estRevenue - totalModal).toFixed(2)));
     const summary: ScanImportSummary = {
+      receiptId,
       addedCount,
       mergedCount,
       totalUnitsAdded,
@@ -525,6 +527,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     );
 
     return summary;
+  };
+
+  const updateReceiptDate = (receiptId: string, newDate: string) => {
+    if (!newDate) return;
+    setReceipts((prev) =>
+      prev.map((r) => (r.id === receiptId ? { ...r, receiptDate: newDate } : r))
+    );
+    showToast(`Tarikh resit dikemas kini kepada ${newDate}.`, 'success');
   };
 
   const addInventoryItem = (item: Omit<InventoryItem, 'id' | 'updatedAt'>) => {
@@ -812,6 +822,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         loginStore,
         logoutStore,
         recordApprovedScan,
+        updateReceiptDate,
         deductScanQuotaOnly,
         addScanFailureLog,
         clearScanFailureLogs,

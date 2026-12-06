@@ -35,9 +35,11 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
     dismissOnboarding,
     hasDemoData,
     clearDemoData,
+    updateReceiptDate,
   } = useStore();
 
   const [confirmClearDemo, setConfirmClearDemo] = useState(false);
+  const [editingReceiptId, setEditingReceiptId] = useState<string | null>(null);
 
   if (!store || !subscription) return null;
 
@@ -401,19 +403,62 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
               {receipts.slice(0, 4).map((r) => (
                 <div
                   key={r.id}
-                  className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200/60 min-w-0"
+                  className="p-3 rounded-xl bg-slate-50 border border-slate-200/60 space-y-2 min-w-0"
                 >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-slate-900 truncate">
-                      {r.supplierName}
-                    </p>
-                    <p className="text-xs text-slate-600 truncate">
-                      {r.receiptNo} • {r.itemsCount} item • {formatDateMY(r.receiptDate)}
-                    </p>
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-slate-900 truncate">
+                        {r.supplierName}
+                      </p>
+                      <p className="text-xs text-slate-600 truncate">
+                        {r.receiptNo} • {r.itemsCount} item •{' '}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingReceiptId(editingReceiptId === r.id ? null : r.id)
+                          }
+                          className="font-semibold text-emerald-700 underline"
+                        >
+                          {formatDateMY(r.receiptDate)} (Ubah)
+                        </button>
+                      </p>
+                    </div>
+                    <span className="text-xs sm:text-sm font-bold text-emerald-800 shrink-0 tabular-nums">
+                      {formatRM(r.totalAmount)}
+                    </span>
                   </div>
-                  <span className="text-xs sm:text-sm font-bold text-emerald-800 shrink-0 tabular-nums">
-                    {formatRM(r.totalAmount)}
-                  </span>
+                  {editingReceiptId === r.id && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-200/70 text-xs">
+                      <input
+                        type="date"
+                        value={r.receiptDate}
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            updateReceiptDate(r.id, e.target.value);
+                            setEditingReceiptId(null);
+                          }
+                        }}
+                        className="min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-semibold"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateReceiptDate(r.id, new Date().toISOString().slice(0, 10));
+                          setEditingReceiptId(null);
+                        }}
+                        className="min-h-[36px] px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold"
+                      >
+                        Guna Hari Ini
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingReceiptId(null)}
+                        className="min-h-[36px] px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 font-bold"
+                      >
+                        Tutup
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

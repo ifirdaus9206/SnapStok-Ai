@@ -68,7 +68,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
-    version: '4.3.2',
+    version: '4.3.3',
     aiConfigured: Boolean(rawKey),
     aiKeyType: rawKey ? 'ai_studio' : 'missing',
     supabaseConfigured: isSupabaseConfigured(),

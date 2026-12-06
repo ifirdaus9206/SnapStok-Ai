@@ -78,6 +78,7 @@ export function ScanReceiptView({ isOffline = false, onGoToInventory }: ScanRece
     receipts,
     scanFailureLogs,
     recordApprovedScan,
+    updateReceiptDate,
     deductScanQuotaOnly,
     addScanFailureLog,
     clearScanFailureLogs,
@@ -412,11 +413,38 @@ export function ScanReceiptView({ isOffline = false, onGoToInventory }: ScanRece
                   Selesai! {autoSavedItems.length} Barang Terus Masuk ke Senarai Barang
                 </h2>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  <strong>{autoSavedMeta.supplierName}</strong> • {autoSavedMeta.receiptNo} •{' '}
-                  {autoSavedMeta.receiptDate}
+                  <strong>{autoSavedMeta.supplierName}</strong> • {autoSavedMeta.receiptNo}
                 </p>
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                  <label className="font-semibold text-slate-700">Tarikh Resit:</label>
+                  <input
+                    type="date"
+                    value={autoSavedMeta.receiptDate}
+                    onChange={(e) => {
+                      const nextDate = e.target.value;
+                      setAutoSavedMeta((prev) => (prev ? { ...prev, receiptDate: nextDate } : prev));
+                      if (importSummary?.receiptId && nextDate) {
+                        updateReceiptDate(importSummary.receiptId, nextDate);
+                      }
+                    }}
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-semibold text-slate-800"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const todayStr = new Date().toISOString().slice(0, 10);
+                      setAutoSavedMeta((prev) => (prev ? { ...prev, receiptDate: todayStr } : prev));
+                      if (importSummary?.receiptId) {
+                        updateReceiptDate(importSummary.receiptId, todayStr);
+                      }
+                    }}
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
+                  >
+                    Hari Ini
+                  </button>
+                </div>
                 {importSummary && (
-                  <p className="text-xs font-semibold text-emerald-700 mt-1">
+                  <p className="text-xs font-semibold text-emerald-700 mt-1.5">
                     {importSummary.addedCount} barang baharu ditambah • {importSummary.mergedCount}{' '}
                     stok sedia ada digabung ({importSummary.totalUnitsAdded} unit)
                   </p>

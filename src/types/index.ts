@@ -135,6 +135,7 @@ export interface PriceHikeAlert {
 }
 
 export interface ScanImportSummary {
+  receiptId: string;
   addedCount: number;
   mergedCount: number;
   totalUnitsAdded: number;
