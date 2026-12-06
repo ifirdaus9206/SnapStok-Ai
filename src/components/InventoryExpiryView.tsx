@@ -651,6 +651,11 @@ export function InventoryExpiryView() {
                           Manual
                         </span>
                       )}
+                      {item.unitCost === 0 && (
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-800">
+                          Perlu Isi Harga
+                        </span>
+                      )}
                       {profit.isLoss && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-red-600 text-white">
                           <AlertTriangle className="w-3 h-3" />
