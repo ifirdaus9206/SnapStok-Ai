@@ -24,9 +24,9 @@ interface GeminiGatekeeperOutput {
 }
 
 export const GEMINI_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
+  'gemini-flash-latest',
+  'gemini-flash-lite-latest',
+  'gemini-3.5-flash-lite',
 ];
 
 export function sha256Base64(base64Data: string): string {
@@ -64,11 +64,6 @@ function buildLineItems(rawItems: GeminiRawItem[]): ScannedLineItem[] {
 }
 
 export function getGeminiEndpoint(model: string, apiKey: string): string {
-  if (apiKey.startsWith('AQ.')) {
-    return `https://aiplatform.googleapis.com/v1/publishers/google/models/${model}:generateContent?key=${encodeURIComponent(
-      apiKey
-    )}`;
-  }
   return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
     apiKey
   )}`;
@@ -103,10 +98,6 @@ async function callGeminiModel(
     temperature: 0.1,
     responseMimeType: 'application/json',
   };
-
-  if (model.startsWith('gemini-2.5')) {
-    generationConfig.thinkingConfig = { thinkingBudget: 0 };
-  }
 
   const res = await fetch(endpoint, {
     method: 'POST',

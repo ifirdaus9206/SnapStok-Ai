@@ -46,9 +46,6 @@ export async function GET(req: NextRequest) {
             generationConfig: {
               temperature: 0,
               responseMimeType: 'application/json',
-              ...(model.startsWith('gemini-2.5')
-                ? { thinkingConfig: { thinkingBudget: 0 } }
-                : {}),
             },
           }),
         });
@@ -71,9 +68,9 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
-    version: '4.1.2',
+    version: '4.1.3',
     aiConfigured: Boolean(rawKey),
-    aiKeyType,
+    aiKeyType: rawKey ? 'ai_studio' : 'missing',
     supabaseConfigured: isSupabaseConfigured(),
     toyyibpayConfigured: isToyyibPayConfigured(),
     ...(liveAiTests ? { liveAiTests } : {}),
