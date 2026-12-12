@@ -5,6 +5,7 @@ import {
   CalendarCheck,
   CheckCircle2,
   CreditCard,
+  ExternalLink,
   Eye,
   EyeOff,
   HelpCircle,
@@ -26,6 +27,9 @@ import { printReportAsPdf } from '@/lib/google-export';
 import { PdpaModal } from '@/components/PdpaModal';
 import { PaymentHistoryRecord, PlanTier } from '@/types';
 
+const FZHAB_PAYMENT_URL = 'https://fzhab.online';
+const SUPPORT_WHATSAPP_NUMBER = '60134841298';
+
 export function BillingAccountView() {
   const {
     store,
@@ -33,7 +37,6 @@ export function BillingAccountView() {
     paymentHistory,
     hasDemoData,
     clearDemoData,
-    activatePaidPlan,
     logoutStore,
     showToast,
   } = useStore();
@@ -49,38 +52,25 @@ export function BillingAccountView() {
 
   const currentPlan = PLANS[store.planTier];
 
-  const handlePayFPX = async (planTier: Exclude<PlanTier, 'free'>) => {
-    if (payingPlan !== null) return; // Elak klik berganda / bayaran berganda
+  const handlePayViaFzhab = (planTier: Exclude<PlanTier, 'free'>) => {
+    if (payingPlan !== null) return;
     setPayingPlan(planTier);
-    try {
-      const res = await fetch('/api/payment/toyyibpay/create-bill', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          storeId: store.id,
-          storeName: store.storeName,
-          ownerName: store.ownerName,
-          email: store.email,
-          phone: store.phone,
-          planTier,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.paymentUrl) {
-        showToast(
-          data.error || 'Pembayaran FPX sedang diselenggara. Sila hubungi sokongan WhatsApp.',
-          'warning'
-        );
-        return;
-      }
-
-      window.location.href = data.paymentUrl;
-    } catch {
-      showToast('Sambungan ke gerbang FPX tergendala. Sila cuba sebentar lagi.', 'warning');
-    } finally {
-      setPayingPlan(null);
-    }
+    const plan = PLANS[planTier];
+    const params = new URLSearchParams({
+      app: 'snapstok',
+      plan: planTier,
+      amount: String(plan.priceRm),
+      store: store.storeName,
+      email: store.email,
+      phone: store.phone,
+    });
+    const targetUrl = `${FZHAB_PAYMENT_URL}/?${params.toString()}`;
+    showToast(
+      `Membuka portal pembayaran rasmi fzhab.online untuk ${plan.name} (${formatRM(plan.priceRm)})...`,
+      'info'
+    );
+    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    setTimeout(() => setPayingPlan(null), 800);
   };
 
   const handleClearDemo = async () => {
@@ -223,15 +213,23 @@ export function BillingAccountView() {
         </p>
       </div>
 
-      {/* FPX ToyyibPay Subscription Plans */}
+      {/* Pelan Langganan diurus di fzhab.online */}
       <div>
         <div className="mb-4">
           <h2 className="text-lg font-extrabold text-slate-900">
-            Pilihan Pelan Langganan FPX (Kitaran 30 Hari)
+            Pilihan Pelan Langganan (Kitaran 30 Hari)
           </h2>
           <p className="text-sm text-slate-600">
-            Bayar dengan selamat melalui perbankan dalam talian FPX. Pelan aktif serta-merta
-            selepas pembayaran disahkan.
+            Semua urusan pembayaran langganan diurus secara rasmi melalui portal{' '}
+            <a
+              href={FZHAB_PAYMENT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-bold text-emerald-700 underline hover:text-emerald-800"
+            >
+              fzhab.online
+            </a>
+            . Pelan anda akan diaktifkan selepas pembayaran disahkan.
           </p>
         </div>
 
@@ -281,7 +279,7 @@ export function BillingAccountView() {
                 <button
                   type="button"
                   disabled={payingPlan !== null}
-                  onClick={() => void handlePayFPX(plan.id as Exclude<PlanTier, 'free'>)}
+                  onClick={() => handlePayViaFzhab(plan.id as Exclude<PlanTier, 'free'>)}
                   className={`mt-6 w-full min-h-[48px] rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition disabled:opacity-60 ${
                     isPopular
                       ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20'
@@ -294,8 +292,9 @@ export function BillingAccountView() {
                     <CreditCard className="w-4 h-4" />
                   )}
                   <span>
-                    {isCurrent ? 'Perbaharui +30 Hari (FPX)' : `Langgan ${plan.name} (FPX)`}
+                    {isCurrent ? 'Perbaharui di fzhab.online' : `Langgan di fzhab.online`}
                   </span>
+                  <ExternalLink className="w-3.5 h-3.5" />
                 </button>
               </div>
             );
@@ -402,15 +401,15 @@ export function BillingAccountView() {
             </div>
           </div>
           <a
-            href={`https://wa.me/60123456789?text=${encodeURIComponent(
-              `Salam pasukan SnapStok AI, saya dari ${store.storeName} perlukan bantuan.`
+            href={`https://wa.me/${SUPPORT_WHATSAPP_NUMBER}?text=${encodeURIComponent(
+              `Salam pasukan SnapStok AI (fzhab.online), saya dari ${store.storeName} perlukan bantuan.`
             )}`}
             target="_blank"
             rel="noopener noreferrer"
             className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1f9d55] hover:bg-[#198748] text-white text-xs font-bold transition"
           >
             <MessageCircle className="w-4 h-4" />
-            <span>WhatsApp Sokongan</span>
+            <span>WhatsApp Sokongan (013-484 1298)</span>
           </a>
         </div>
 

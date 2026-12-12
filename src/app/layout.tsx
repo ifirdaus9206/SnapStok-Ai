@@ -21,8 +21,8 @@ export const metadata: Metadata = {
     title: 'SnapStok AI',
   },
   icons: {
-    icon: '/logo.png',
-    apple: '/logo.png',
+    icon: '/app-icon-192.png',
+    apple: '/apple-touch-icon.png',
   },
 };
 
