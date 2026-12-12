@@ -1,5 +1,13 @@
-const CACHE_NAME = 'snapstok-ai-v4-cache-2';
-const OFFLINE_URLS = ['/', '/manifest.json', '/logo.png', '/app-icon-192.png', '/app-icon-512.png'];
+const CACHE_NAME = 'snapstok-ai-v4-cache-3';
+const OFFLINE_URLS = [
+  '/',
+  '/manifest.json',
+  '/logo.png',
+  '/app-icon-192.png?v=48',
+  '/app-icon-512.png?v=48',
+  '/app-icon-maskable-192.png?v=48',
+  '/app-icon-maskable-512.png?v=48',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
