@@ -38,11 +38,29 @@ export function LoginScreen() {
         setError('Sila masukkan emel kedai anda.');
         return;
       }
-      showToast(
-        `Jika emel ${email.trim()} berdaftar, arahan tetapan semula kata laluan telah dihantar.`,
-        'info'
-      );
-      setMode('login');
+      setLoading(true);
+      try {
+        const res = await fetch('/api/auth/forgot-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: email.trim() }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setError(data.error || 'Gagal menghantar emel tetapan semula kata laluan.');
+          return;
+        }
+        showToast(
+          data.message ||
+            `Pautan tetapan semula telah dihantar ke ${email.trim()}. Sila semak Inbox & folder Spam.`,
+          'success'
+        );
+        setMode('login');
+      } catch {
+        setError('Sambungan tergendala. Sila cuba sebentar lagi.');
+      } finally {
+        setLoading(false);
+      }
       return;
     }
 
